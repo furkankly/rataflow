@@ -1,45 +1,145 @@
 //! Hierarchy resolution — computes absolute positions and handle bounds for all nodes.
 //!
-//! The central function is [`resolve_hierarchy()`](Flow::resolve_hierarchy), called after
-//! any mutation that affects positions or dimensions. It runs a 3-phase algorithm:
+//! Two entry points, both leaving the same result:
 //!
-//! 1. **Top-down BFS** — compute absolute positions, apply extent constraints.
-//! 2. **Bottom-up expansion** — expand parents to contain `expand_parent` children.
-//! 3. **Re-resolve positions** — propagate updated positions after expansion.
+//! - [`resolve_hierarchy_from()`](Flow::resolve_hierarchy_from) — after a change to one
+//!   node (a drag, a resize or a single-node setter). Touches only that node's subtree
+//!   and its parent chain.
+//! - [`resolve_hierarchy()`](Flow::resolve_hierarchy) — after a change that can reach
+//!   anything (building a flow, `set_nodes`, a batch of positions, a layout, a removal).
+//!   It runs a 3-phase algorithm:
+//!
+//!   1. **Top-down BFS** — compute absolute positions, apply extent constraints.
+//!   2. **Bottom-up expansion** — expand parents to contain `expand_parent` children.
+//!   3. **Re-resolve positions** — propagate updated positions after expansion.
 
 use std::collections::HashMap;
 
 use crate::content::{EdgeContent, NodeContent};
-use crate::types::{CoordinateExtent, NodeExtent, Rect as FlowRect, get_position_with_origin};
+use crate::types::{
+    CoordinateExtent, NodeExtent, Position, Rect as FlowRect, get_position_with_origin,
+};
 
 use super::Flow;
-use super::mouse::DragState;
 
 impl<N: NodeContent, E: EdgeContent> Flow<N, E> {
-    /// Resolves the hierarchy if a drag operation deferred it.
+    /// Brings the hierarchy up to date after one node changed, its position,
+    /// its size or its parent: its absolute position, its descendants', the
+    /// node grown to hold what it holds, and each parent up the chain grown to
+    /// hold it, as [`resolve_hierarchy`](Self::resolve_hierarchy) would leave
+    /// them, without walking the whole flow.
     ///
-    /// After resolving, updates the cached `parent_absolute` in the drag state
-    /// so that subsequent drag events use the correct parent reference frame.
-    /// Without this, `expand_parent` leftward/upward shifts would desync the
-    /// drag offset, causing amplified movement.
-    pub(crate) fn resolve_drag_hierarchy_if_pending(&mut self) {
-        if self.drag_hierarchy_pending {
-            self.resolve_hierarchy();
-            self.drag_hierarchy_pending = false;
-
-            // Refresh cached parent_absolute in drag state.
-            let new_abs = if let DragState::MovingNode { node_id, .. } = &self.drag_state {
-                self.parent_absolute_of(node_id)
-            } else {
-                None
+    /// What one node's change can reach is its subtree and the parents above
+    /// it, so that is all this touches. Every change resolves as it happens and
+    /// as far as it reaches: one node's here, the whole flow's in
+    /// `resolve_hierarchy`, for a change that can reach anything.
+    pub(crate) fn resolve_hierarchy_from(&mut self, node_id: &str) {
+        let Some(&idx) = self.node_lookup.get(node_id) else {
+            return;
+        };
+        self.place_subtree(idx);
+        // The node grown to hold what it holds: resized smaller, it may no
+        // longer; then each parent up the chain grown to hold it, for as long
+        // as the child doing the stretching asks to.
+        let mut grown = Vec::new();
+        let mut held = self.children_of(idx);
+        if self.grow_to_hold(idx, &held) {
+            grown.push(idx);
+        }
+        let mut child = idx;
+        while self.nodes[child].node.expand_parent {
+            let Some(parent) = self.parent_of(child) else {
+                break;
             };
-            if let DragState::MovingNode {
-                parent_absolute, ..
-            } = &mut self.drag_state
-            {
-                *parent_absolute = new_abs;
+            let holds = self.children_of(parent);
+            if !self.grow_to_hold(parent, &holds) {
+                break;
+            }
+            held = holds;
+            grown.push(parent);
+            child = parent;
+        }
+        // A node that grew left or up has moved, which can take it past its
+        // own extent and its children past theirs, so it is placed again, as
+        // the whole resolve places everything again after growing. Only what
+        // that can change: from the highest node that grew, down into a node
+        // that grew or one its placing moved; anything else is where it was.
+        // `held` is what the highest one holds, found when it grew.
+        if let Some(&top) = grown.last() {
+            self.place(top);
+            let mut to_place = vec![top];
+            while let Some(at) = to_place.pop() {
+                let (pos, w, h) = (
+                    self.nodes[at].position_absolute,
+                    self.nodes[at].node.width,
+                    self.nodes[at].node.height,
+                );
+                let children = if at == top {
+                    std::mem::take(&mut held)
+                } else {
+                    self.children_of(at)
+                };
+                for child in children {
+                    let was = self.nodes[child].position_absolute;
+                    self.place_in_parent(child, pos, w, h);
+                    if grown.contains(&child) || self.nodes[child].position_absolute != was {
+                        to_place.push(child);
+                    }
+                }
             }
         }
+    }
+
+    /// Places a node from its parent's place and size, and what it holds, at
+    /// any depth, after it.
+    fn place_subtree(&mut self, idx: usize) {
+        self.place(idx);
+        let mut to_place = vec![idx];
+        while let Some(at) = to_place.pop() {
+            let (pos, w, h) = (
+                self.nodes[at].position_absolute,
+                self.nodes[at].node.width,
+                self.nodes[at].node.height,
+            );
+            for child in self.children_of(at) {
+                self.place_in_parent(child, pos, w, h);
+                to_place.push(child);
+            }
+        }
+    }
+
+    /// Places one node from its parent's place and size, or as a root.
+    fn place(&mut self, idx: usize) {
+        match self.parent_of(idx) {
+            Some(p) => {
+                let (pos, w, h) = (
+                    self.nodes[p].position_absolute,
+                    self.nodes[p].node.width,
+                    self.nodes[p].node.height,
+                );
+                self.place_in_parent(idx, pos, w, h);
+            }
+            None => {
+                let node = &mut self.nodes[idx];
+                node.position_absolute = get_position_with_origin(&node.node);
+                node.update_handle_bounds();
+            }
+        }
+    }
+
+    fn parent_of(&self, idx: usize) -> Option<usize> {
+        self.nodes[idx]
+            .node
+            .parent_id
+            .as_ref()
+            .and_then(|p| self.node_lookup.get(p.as_str()).copied())
+    }
+
+    fn children_of(&self, idx: usize) -> Vec<usize> {
+        let id = self.nodes[idx].node.id.as_str();
+        (0..self.nodes.len())
+            .filter(|&c| self.nodes[c].node.parent_id.as_deref() == Some(id))
+            .collect()
     }
 
     /// Resolves the node hierarchy, computing absolute positions and handle bounds for all nodes.
@@ -69,6 +169,136 @@ impl<N: NodeContent, E: EdgeContent> Flow<N, E> {
                 self.resolve_positions_top_down(&parent_children, &root_nodes);
             }
         }
+    }
+
+    /// Places a child from its parent's absolute position and size: its own
+    /// absolute position, clamped to its extent, and its handle bounds.
+    ///
+    /// `NodeExtent::Parent` does not clamp an `expand_parent` child, which
+    /// pushes its parent instead.
+    fn place_in_parent(
+        &mut self,
+        child_idx: usize,
+        parent_pos: Position,
+        parent_w: f64,
+        parent_h: f64,
+    ) {
+        let child = &mut self.nodes[child_idx];
+        child.update_position_from_parent(parent_pos);
+        if let Some(extent) = &child.node.extent {
+            let should_clamp = match extent {
+                NodeExtent::Parent => !child.node.expand_parent,
+                NodeExtent::Coordinates(_) => true,
+            };
+            if should_clamp {
+                let coords = match extent {
+                    NodeExtent::Parent => CoordinateExtent::from_coords(
+                        0.0,
+                        0.0,
+                        (parent_w - child.node.width).max(0.0),
+                        (parent_h - child.node.height).max(0.0),
+                    ),
+                    NodeExtent::Coordinates(c) => *c,
+                };
+                let clamped_relative = child.node.position.clamp(&coords);
+                if clamped_relative != child.node.position {
+                    child.node.position = clamped_relative;
+                    child.update_position_from_parent(parent_pos);
+                }
+            }
+        }
+        child.update_handle_bounds();
+    }
+
+    /// Grows a parent to hold its `expand_parent` children, keeping every
+    /// child where it is on screen. Returns whether it grew.
+    ///
+    /// Origin-aware: a parent growing left or up moves its own position by the
+    /// growth and its children's back by as much, their coordinate extents
+    /// with them.
+    fn grow_to_hold(&mut self, parent_idx: usize, children: &[usize]) -> bool {
+        let parent = &self.nodes[parent_idx];
+        let parent_rect = FlowRect::new(parent.position_absolute, parent.dimensions());
+        let mut expanded_rect = parent_rect;
+        for &child_idx in children {
+            if self.nodes[child_idx].node.expand_parent {
+                let child = &self.nodes[child_idx];
+                let child_rect = FlowRect::new(child.position_absolute, child.dimensions());
+                expanded_rect = expanded_rect.union(&child_rect);
+            }
+        }
+        // A parent kept to coordinates grows only as far as they let its own
+        // position go, and what it holds past that sticks out: grown further,
+        // placing it would clamp it back and leave it outside its own parent.
+        if let Some(NodeExtent::Coordinates(c)) = self.nodes[parent_idx].node.extent
+            && let Some(gp) = self.parent_of(parent_idx)
+        {
+            let at = self.nodes[gp].position_absolute;
+            let origin = self.nodes[parent_idx].node.origin;
+            let (left, right) = keep_to(
+                (expanded_rect.x(), expanded_rect.right()),
+                origin.x,
+                (at.x + c.min.x, at.x + c.max.x),
+                (parent_rect.x(), parent_rect.right()),
+            );
+            let (top, bottom) = keep_to(
+                (expanded_rect.y(), expanded_rect.bottom()),
+                origin.y,
+                (at.y + c.min.y, at.y + c.max.y),
+                (parent_rect.y(), parent_rect.bottom()),
+            );
+            expanded_rect = FlowRect::from_coords(left, top, right - left, bottom - top);
+        }
+        if expanded_rect == parent_rect {
+            return false;
+        }
+
+        let x_shift = parent_rect.x() - expanded_rect.x();
+        let y_shift = parent_rect.y() - expanded_rect.y();
+        let old_w = self.nodes[parent_idx].node.width;
+        let old_h = self.nodes[parent_idx].node.height;
+        let new_w = expanded_rect.width();
+        let new_h = expanded_rect.height();
+
+        self.nodes[parent_idx].node.width = new_w;
+        self.nodes[parent_idx].node.height = new_h;
+
+        let origin = self.nodes[parent_idx].node.origin;
+        let width_change = (new_w - old_w) * origin.x;
+        let height_change = (new_h - old_h) * origin.y;
+        self.nodes[parent_idx].node.position.x += width_change - x_shift;
+        self.nodes[parent_idx].node.position.y += height_change - y_shift;
+
+        // The parent's own absolute position, so a parent above it grows to
+        // the right box.
+        let origin_pos = get_position_with_origin(&self.nodes[parent_idx].node);
+        let gp_idx = self.nodes[parent_idx]
+            .node
+            .parent_id
+            .as_ref()
+            .and_then(|gid| self.node_lookup.get(gid.as_str()).copied());
+        self.nodes[parent_idx].position_absolute = match gp_idx {
+            Some(idx) => self.nodes[idx].position_absolute + origin_pos,
+            None => origin_pos,
+        };
+        self.nodes[parent_idx].update_handle_bounds();
+
+        // Every child back by the shift, so each stays where it is on screen,
+        // and its coordinates with it: they are measured from the corner that
+        // just moved, and left behind they would let the child out further
+        // with every growth instead of stopping it.
+        for &child_idx in children {
+            let child = &mut self.nodes[child_idx].node;
+            child.position.x += x_shift;
+            child.position.y += y_shift;
+            if let Some(NodeExtent::Coordinates(c)) = &mut child.extent {
+                c.min.x += x_shift;
+                c.min.y += y_shift;
+                c.max.x += x_shift;
+                c.max.y += y_shift;
+            }
+        }
+        true
     }
 
     /// Builds parent->children index mapping and identifies root nodes.
@@ -134,36 +364,7 @@ impl<N: NodeContent, E: EdgeContent> Flow<N, E> {
                             has_expand_parent = true;
                         }
 
-                        let child = &mut self.nodes[child_idx];
-                        child.update_position_from_parent(parent_pos);
-
-                        // Apply extent constraints — skip Parent clamping for expand_parent children
-                        if let Some(extent) = &child.node.extent {
-                            let should_clamp = match extent {
-                                NodeExtent::Parent => !child.node.expand_parent,
-                                NodeExtent::Coordinates(_) => true,
-                            };
-
-                            if should_clamp {
-                                let coords = match extent {
-                                    NodeExtent::Parent => CoordinateExtent::from_coords(
-                                        0.0,
-                                        0.0,
-                                        (parent_w - child.node.width).max(0.0),
-                                        (parent_h - child.node.height).max(0.0),
-                                    ),
-                                    NodeExtent::Coordinates(c) => *c,
-                                };
-
-                                let clamped_relative = child.node.position.clamp(&coords);
-                                if clamped_relative != child.node.position {
-                                    child.node.position = clamped_relative;
-                                    child.update_position_from_parent(parent_pos);
-                                }
-                            }
-                        }
-
-                        child.update_handle_bounds();
+                        self.place_in_parent(child_idx, parent_pos, parent_w, parent_h);
                         next_level.push(child_idx);
                     }
                 }
@@ -191,99 +392,11 @@ impl<N: NodeContent, E: EdgeContent> Flow<N, E> {
         // Iterate from deepest level to shallowest
         for level in levels.iter().rev() {
             for &parent_idx in level {
-                let parent = &self.nodes[parent_idx];
-                let parent_rect = FlowRect::new(parent.position_absolute, parent.dimensions());
-                let mut expanded_rect = parent_rect;
-
-                // Union with all expand_parent children
-                if let Some(children) = parent_children.get(&parent_idx) {
-                    for &child_idx in children {
-                        if self.nodes[child_idx].node.expand_parent {
-                            let child = &self.nodes[child_idx];
-                            let child_rect =
-                                FlowRect::new(child.position_absolute, child.dimensions());
-                            expanded_rect = expanded_rect.union(&child_rect);
-                        }
-                    }
-                }
-
-                // A parent kept to coordinates grows only as far as they let its own
-                // position go, and what it holds past that sticks out: grown further,
-                // placing it would clamp it back and leave it outside its own parent.
-                let gp_idx = self.nodes[parent_idx]
-                    .node
-                    .parent_id
-                    .as_ref()
-                    .and_then(|gid| self.node_lookup.get(gid.as_str()).copied());
-                if let Some(NodeExtent::Coordinates(c)) = self.nodes[parent_idx].node.extent
-                    && let Some(gp) = gp_idx
-                {
-                    let at = self.nodes[gp].position_absolute;
-                    let origin = self.nodes[parent_idx].node.origin;
-                    let (left, right) = keep_to(
-                        (expanded_rect.x(), expanded_rect.right()),
-                        origin.x,
-                        (at.x + c.min.x, at.x + c.max.x),
-                        (parent_rect.x(), parent_rect.right()),
-                    );
-                    let (top, bottom) = keep_to(
-                        (expanded_rect.y(), expanded_rect.bottom()),
-                        origin.y,
-                        (at.y + c.min.y, at.y + c.max.y),
-                        (parent_rect.y(), parent_rect.bottom()),
-                    );
-                    expanded_rect = FlowRect::from_coords(left, top, right - left, bottom - top);
-                }
-
-                // Skip if no expansion needed
-                if expanded_rect == parent_rect {
-                    continue;
-                }
-
-                expansion_occurred = true;
-
-                // Compute shifts
-                let x_shift = parent_rect.x() - expanded_rect.x();
-                let y_shift = parent_rect.y() - expanded_rect.y();
-                let old_w = self.nodes[parent_idx].node.width;
-                let old_h = self.nodes[parent_idx].node.height;
-                let new_w = expanded_rect.width();
-                let new_h = expanded_rect.height();
-
-                // Update parent dimensions
-                self.nodes[parent_idx].node.width = new_w;
-                self.nodes[parent_idx].node.height = new_h;
-
-                // Update parent position (origin-aware)
-                let origin = self.nodes[parent_idx].node.origin;
-                let width_change = (new_w - old_w) * origin.x;
-                let height_change = (new_h - old_h) * origin.y;
-                self.nodes[parent_idx].node.position.x += width_change - x_shift;
-                self.nodes[parent_idx].node.position.y += height_change - y_shift;
-
-                // Recompute parent's position_absolute for cascade correctness
-                let origin_pos = get_position_with_origin(&self.nodes[parent_idx].node);
-                self.nodes[parent_idx].position_absolute = match gp_idx {
-                    Some(idx) => self.nodes[idx].position_absolute + origin_pos,
-                    None => origin_pos,
-                };
-
-                // Every child back by the shift, so each stays where it is on screen,
-                // and its coordinates with it: they are measured from the corner that
-                // just moved, and left behind they would let the child out further
-                // with every growth instead of stopping it.
-                if let Some(children) = parent_children.get(&parent_idx) {
-                    for &child_idx in children {
-                        let child = &mut self.nodes[child_idx].node;
-                        child.position.x += x_shift;
-                        child.position.y += y_shift;
-                        if let Some(NodeExtent::Coordinates(c)) = &mut child.extent {
-                            c.min.x += x_shift;
-                            c.min.y += y_shift;
-                            c.max.x += x_shift;
-                            c.max.y += y_shift;
-                        }
-                    }
+                let children = parent_children
+                    .get(&parent_idx)
+                    .map_or(&[][..], Vec::as_slice);
+                if self.grow_to_hold(parent_idx, children) {
+                    expansion_occurred = true;
                 }
             }
         }
@@ -681,5 +794,163 @@ mod tests {
         let p = state.internal_node("parent").unwrap();
         assert_eq!(p.node.width, 100.0);
         assert_eq!(p.node.height, 100.0);
+    }
+}
+
+/// The one-node resolve held to the whole one, on random hierarchies.
+#[cfg(test)]
+mod one_node_resolve {
+    use proptest::prelude::*;
+
+    use crate::state::Flow;
+    use crate::types::{CoordinateExtent, Edge, Node, NodeExtent, NodeOrigin, Position};
+    use crate::ui::{StepEdge, TextContent};
+
+    /// One node as generated: its parent among the nodes before it, where it
+    /// sits, its size, whether it stretches its parent, how it is kept, and
+    /// which point of it its position names.
+    #[derive(Debug, Clone)]
+    struct Spec {
+        parent: Option<usize>,
+        at: (i32, i32),
+        size: (u8, u8),
+        expand_parent: bool,
+        extent: u8,
+        origin: u8,
+    }
+
+    /// One change to one node, as the public setters make it.
+    #[derive(Debug, Clone)]
+    enum Change {
+        SetPosition(usize, (i32, i32)),
+        Move(usize, (i32, i32)),
+        Resize(usize, (u8, u8)),
+        Reparent(usize, Option<usize>),
+    }
+
+    fn spec(index: usize) -> impl Strategy<Value = Spec> {
+        let parent = if index == 0 {
+            Just(None).boxed()
+        } else {
+            proptest::option::weighted(0.6, 0..index).boxed()
+        };
+        (
+            parent,
+            (-20i32..40, -10i32..20),
+            (2u8..24, 2u8..12),
+            any::<bool>(),
+            0u8..3,
+            0u8..3,
+        )
+            .prop_map(|(parent, at, size, expand_parent, extent, origin)| Spec {
+                parent,
+                at,
+                size,
+                expand_parent,
+                extent,
+                origin,
+            })
+    }
+
+    fn flow_and_changes() -> impl Strategy<Value = (Vec<Spec>, Vec<Change>)> {
+        (2usize..12).prop_flat_map(|n| {
+            let specs: Vec<_> = (0..n).map(spec).collect();
+            let change = prop_oneof![
+                (0..n, (-30i32..50, -15i32..25)).prop_map(|(i, at)| Change::SetPosition(i, at)),
+                (0..n, (-20i32..20, -10i32..10)).prop_map(|(i, by)| Change::Move(i, by)),
+                (0..n, (1u8..40, 1u8..20)).prop_map(|(i, size)| Change::Resize(i, size)),
+                (0..n, proptest::option::of(0..n)).prop_map(|(i, p)| Change::Reparent(i, p)),
+            ];
+            (specs, proptest::collection::vec(change, 1..5))
+        })
+    }
+
+    fn build(specs: &[Spec]) -> Flow {
+        let nodes = specs
+            .iter()
+            .enumerate()
+            .map(|(i, s)| {
+                let mut node = Node::new(
+                    format!("n{i}"),
+                    Position::new(s.at.0 as f64, s.at.1 as f64),
+                    (s.size.0 as f64, s.size.1 as f64),
+                    TextContent::from(""),
+                )
+                .with_expand_parent(s.expand_parent)
+                .with_origin(
+                    [
+                        NodeOrigin::TOP_LEFT,
+                        NodeOrigin::CENTER,
+                        NodeOrigin::BOTTOM_RIGHT,
+                    ][s.origin as usize],
+                );
+                node = match s.extent {
+                    1 => node.with_extent(NodeExtent::Parent),
+                    2 => node.with_extent(NodeExtent::Coordinates(CoordinateExtent::from_coords(
+                        -5.0, -5.0, 30.0, 15.0,
+                    ))),
+                    _ => node,
+                };
+                if let Some(p) = s.parent {
+                    node = node.with_parent(format!("n{p}"));
+                }
+                node
+            })
+            .collect();
+        Flow::with_graph(nodes, Vec::<Edge<StepEdge>>::new()).unwrap()
+    }
+
+    /// Every node as the hierarchy leaves it.
+    fn snapshot(flow: &Flow) -> Vec<String> {
+        flow.nodes
+            .iter()
+            .map(|n| {
+                format!(
+                    "{} {:?} {}x{} {:?} {:?}",
+                    n.node.id,
+                    n.node.position,
+                    n.node.width,
+                    n.node.height,
+                    n.position_absolute,
+                    n.handle_bounds
+                )
+            })
+            .collect()
+    }
+
+    proptest! {
+        #![proptest_config(ProptestConfig::with_cases(2000))]
+
+        /// After each change to one node, the hierarchy is what resolving
+        /// the whole flow would make it, and resolving it again changes
+        /// nothing.
+        #[test]
+        fn a_change_to_one_node_resolves_as_the_whole_flow_would(
+            (specs, changes) in flow_and_changes()
+        ) {
+            let mut flow = build(&specs);
+            for change in &changes {
+                let id = |i: &usize| format!("n{i}");
+                match change {
+                    Change::SetPosition(i, (x, y)) => {
+                        flow.set_node_position(&id(i), Position::new(*x as f64, *y as f64));
+                    }
+                    Change::Move(i, (dx, dy)) => flow.move_node(&id(i), (*dx as f64, *dy as f64)),
+                    Change::Resize(i, (w, h)) => {
+                        flow.set_node_dimensions(&id(i), *w as f64, *h as f64);
+                    }
+                    Change::Reparent(i, p) => {
+                        // A cycle is refused, and leaves the flow as it was.
+                        let _ = flow.set_node_parent(&id(i), p.map(|p| id(&p)).as_deref());
+                    }
+                }
+                let after = snapshot(&flow);
+                flow.resolve_hierarchy();
+                prop_assert_eq!(&after, &snapshot(&flow), "after {:?}", change);
+                // And settled: resolving again moves nothing.
+                flow.resolve_hierarchy();
+                prop_assert_eq!(&after, &snapshot(&flow), "settled after {:?}", change);
+            }
+        }
     }
 }

@@ -76,6 +76,9 @@ tokio = { version = "1", features = [
 futures = "0.3"
 tachyonfx = { version = "0.25", features = ["std-duration"] }
 rataflow-examples = { path = "examples/shared", features = ["serde"] }
+# Property tests: a random hierarchy, a random change to one node, and the
+# one-node resolve held to the whole one.
+proptest = "1"
 
 # termion is Unix-only (its `sys` module is `#[cfg(unix)]`), and a plain
 # dev-dependency is compiled for every target regardless of which features are

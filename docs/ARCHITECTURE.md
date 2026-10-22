@@ -67,7 +67,7 @@ Defines which point of a node the `position` refers to:
 
 ### Hierarchy
 
-Child positions are relative to parent's `position_absolute`. Resolved BFS-style.
+Child positions are relative to parent's `position_absolute`. Resolved BFS-style over the whole flow, or, after a change to one node, only through its subtree and parent chain. See [INTERNALS](INTERNALS.md#every-change-resolves-as-far-as-it-reaches).
 
 Because the stored position means something different depending on the parent, changing a parent is a coordinate change too. `set_node_parent` rebases so the node holds still on screen; `node_bounds` reports where a node actually sits, since `Node::position` alone cannot say. See [INTERNALS](INTERNALS.md#re-parenting).
 

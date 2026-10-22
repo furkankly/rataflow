@@ -150,7 +150,14 @@ impl<N: NodeContent, E: EdgeContent> Flow<N, E> {
                 node.node.position.x -= world_dx;
                 node.node.position.y -= world_dy;
             }
-            self.drag_hierarchy_pending = true;
+            self.resolve_hierarchy_from(&node_id);
+            let moved_parent = self.parent_absolute_of(&node_id);
+            if let DragState::MovingNode {
+                parent_absolute, ..
+            } = &mut self.drag_state
+            {
+                *parent_absolute = moved_parent;
+            }
             events.push(FlowEvent::NodeDragged { node_id });
         }
     }

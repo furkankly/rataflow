@@ -554,7 +554,7 @@ impl<N: NodeContent, E: EdgeContent> Flow<N, E> {
             node.node.width = width;
             node.node.height = height;
         }
-        self.resolve_hierarchy();
+        self.resolve_hierarchy_from(node_id);
     }
 
     /// Selects every visible node intersecting the dragged box.
@@ -785,9 +785,12 @@ impl<N: NodeContent, E: EdgeContent> Flow<N, E> {
                         node.node.position = new_relative_pos;
                     }
 
-                    // Defer hierarchy resolution until render or mouse_up.
-                    // Multiple drag events between frames only need one resolve.
-                    self.drag_hierarchy_pending = true;
+                    // Only what the move can change, so every position is
+                    // current between events and a frame's many drags cost
+                    // little; and the parent's place as it now is, which a
+                    // parent grown leftward or upward has moved.
+                    self.resolve_hierarchy_from(node_id);
+                    *parent_absolute = self.parent_absolute_of(node_id);
 
                     *drag_started = *drag_started || just_started;
 
@@ -891,7 +894,6 @@ impl<N: NodeContent, E: EdgeContent> Flow<N, E> {
                 EventResponse::Event(events)
             }
             DragState::ResizingNode { node_id, .. } => {
-                self.resolve_hierarchy();
                 EventResponse::Event(vec![FlowEvent::NodeResizeEnded { node_id }])
             }
             DragState::MovingNode {
@@ -900,7 +902,6 @@ impl<N: NodeContent, E: EdgeContent> Flow<N, E> {
                 selected,
                 ..
             } => {
-                self.resolve_drag_hierarchy_if_pending();
                 if drag_started {
                     EventResponse::Event(vec![FlowEvent::NodeDragEnded { node_id }])
                 } else {
@@ -994,7 +995,7 @@ pub(crate) enum MouseHit {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::types::{Edge, Node, Reconnectable};
+    use crate::types::{Edge, Node, NodeExtent, Reconnectable};
     use crate::ui::{StepEdge, TextContent};
 
     fn make_test_state(nodes: Vec<Node<TextContent>>) -> Flow {
@@ -1134,6 +1135,261 @@ mod tests {
             "pressing a node must still drag it, got {:?}",
             state.drag_state
         );
+    }
+
+    // --- drag keeps the hierarchy current ---------------------------------------
+
+    /// Every node as the hierarchy leaves it: where it is, how big, where on
+    /// screen, and where its handles are.
+    fn hierarchy_snapshot(state: &Flow) -> Vec<String> {
+        state
+            .nodes
+            .iter()
+            .map(|n| {
+                format!(
+                    "{} {:?} {}x{} {:?} {:?}",
+                    n.node.id,
+                    n.node.position,
+                    n.node.width,
+                    n.node.height,
+                    n.position_absolute,
+                    n.handle_bounds
+                )
+            })
+            .collect()
+    }
+
+    /// Drags `id` by pressing at its middle and moving by each step in turn.
+    fn drag_by(state: &mut Flow, id: &str, steps: &[(i32, i32)]) {
+        use crate::input::{Modifiers, MouseButton as B, MouseEvent, MouseEventKind as K};
+        let b = state.node_bounds(id).unwrap();
+        let (x, y) = (
+            (b.x() + b.width() / 2.0) as i32,
+            (b.y() + b.height() / 2.0) as i32,
+        );
+        let at = |kind, (dx, dy): (i32, i32)| MouseEvent {
+            kind,
+            column: (x + dx) as u16,
+            row: (y + dy) as u16,
+            modifiers: Modifiers::NONE,
+        };
+        state.handle_mouse_event(at(K::Down(B::Left), (0, 0)));
+        for &step in steps {
+            state.handle_mouse_event(at(K::Drag(B::Left), step));
+        }
+    }
+
+    /// A child dragged past its parent's top and held there grows the parent
+    /// as far as its coordinates reach, then stops: they stay where they are
+    /// on screen while the parent grows.
+    #[test]
+    fn a_held_drag_grows_the_parent_until_the_extent_stops_it() {
+        use crate::types::CoordinateExtent;
+        let mut state = make_test_state(vec![
+            Node::new(
+                "p",
+                Position::new(10.0, 30.0),
+                (20.0, 10.0),
+                TextContent::from("p"),
+            ),
+            Node::new(
+                "c",
+                Position::new(2.0, 2.0),
+                (4.0, 4.0),
+                TextContent::from("c"),
+            )
+            .with_parent("p")
+            .with_expand_parent(true)
+            .with_extent(NodeExtent::Coordinates(CoordinateExtent::from_coords(
+                -5.0, -5.0, 30.0, 15.0,
+            ))),
+        ]);
+        // The pointer twenty rows above the parent's top, held for six moves.
+        drag_by(&mut state, "c", &[(0, -22); 6]);
+        let p = state.internal_node("p").unwrap();
+        assert_eq!((p.position_absolute.y, p.node.height), (25.0, 15.0));
+        assert_eq!(state.internal_node("c").unwrap().position_absolute.y, 25.0);
+    }
+
+    /// Groups two deep, a child kept inside its parent, and a node outside.
+    fn nested() -> Flow {
+        make_test_state(vec![
+            Node::new(
+                "outer",
+                Position::new(10.0, 4.0),
+                (40.0, 16.0),
+                TextContent::from("o"),
+            ),
+            Node::new(
+                "inner",
+                Position::new(4.0, 2.0),
+                (20.0, 8.0),
+                TextContent::from("i"),
+            )
+            .with_parent("outer")
+            .with_expand_parent(true),
+            Node::new(
+                "leaf",
+                Position::new(3.0, 2.0),
+                (6.0, 3.0),
+                TextContent::from("l"),
+            )
+            .with_parent("inner")
+            .with_expand_parent(true),
+            Node::new(
+                "kept",
+                Position::new(30.0, 10.0),
+                (6.0, 3.0),
+                TextContent::from("k"),
+            )
+            .with_parent("outer")
+            .with_extent(NodeExtent::Parent),
+            Node::new(
+                "loose",
+                Position::new(70.0, 4.0),
+                (6.0, 3.0),
+                TextContent::from("x"),
+            ),
+        ])
+    }
+
+    /// Mid-drag, between events and before any render, the hierarchy is
+    /// already what resolving it whole would make it: a dragged child, its
+    /// stretching parents up the chain, a dragged group carrying its own,
+    /// and a child kept inside its parent.
+    #[test]
+    fn a_drag_leaves_the_hierarchy_as_resolving_it_would() {
+        let cases: [(&str, &[(i32, i32)]); 5] = [
+            ("leaf", &[(5, 0), (30, 6)]),
+            ("leaf", &[(-4, -1), (-14, -5)]),
+            ("inner", &[(8, 3), (20, 8)]),
+            ("kept", &[(10, 0), (30, 10)]),
+            ("loose", &[(3, 3), (-40, 2)]),
+        ];
+        for (id, steps) in cases {
+            let mut state = nested();
+            state
+                .render_context
+                .set_canvas_area(ratatui::layout::Rect::new(0, 0, 160, 60));
+            let before = hierarchy_snapshot(&state);
+            drag_by(&mut state, id, steps);
+            let during = hierarchy_snapshot(&state);
+            assert_ne!(before, during, "dragging {id} by {steps:?} moved nothing");
+            state.resolve_hierarchy();
+            assert_eq!(
+                during,
+                hierarchy_snapshot(&state),
+                "dragging {id} by {steps:?}"
+            );
+        }
+    }
+
+    /// Mid-resize, between events, the hierarchy is already what resolving it
+    /// whole would make it: a group grown past its parent, a group shrunk below
+    /// what it holds, and a child stretching its parents up the chain.
+    #[test]
+    fn a_resize_leaves_the_hierarchy_as_resolving_it_would() {
+        // Each node's grip, and where it is dragged.
+        let cases = [
+            ("inner", (34.0, 14.0), (60.0, 30.0)),
+            ("inner", (34.0, 14.0), (15.0, 7.0)),
+            ("leaf", (23.0, 11.0), (50.0, 25.0)),
+        ];
+        for (id, grip, to) in cases {
+            let mut state = nested();
+            state.internal_node_mut(id).unwrap().node.resizable = true;
+            let before = hierarchy_snapshot(&state);
+            assert!(
+                state
+                    .try_start_resize(Position::new(grip.0, grip.1))
+                    .is_some()
+            );
+            state.on_mouse_drag(Position::new(to.0, to.1), Position::new(to.0, to.1));
+            let during = hierarchy_snapshot(&state);
+            assert_ne!(before, during, "resizing {id} to {to:?} changed nothing");
+            state.resolve_hierarchy();
+            assert_eq!(
+                during,
+                hierarchy_snapshot(&state),
+                "resizing {id} to {to:?}"
+            );
+        }
+    }
+
+    /// Every change to one node resolves only what it can reach, and leaves
+    /// the hierarchy as resolving the whole flow would.
+    #[test]
+    fn a_change_to_one_node_leaves_the_hierarchy_as_resolving_it_would() {
+        type Change = fn(&mut Flow);
+        let changes: [(&str, Change); 9] = [
+            ("move a stretching leaf right", |f| {
+                f.set_node_position("leaf", Position::new(40.0, 12.0))
+            }),
+            ("move a stretching leaf up-left", |f| {
+                f.set_node_position("leaf", Position::new(-8.0, -5.0))
+            }),
+            ("move a nested group", |f| f.move_node("inner", (12.0, 6.0))),
+            ("move a kept child past its parent", |f| {
+                f.move_node("kept", (40.0, 20.0))
+            }),
+            ("grow a nested group", |f| {
+                f.set_node_dimensions("inner", 60.0, 20.0)
+            }),
+            ("shrink a group below what it holds", |f| {
+                f.set_node_dimensions("inner", 4.0, 2.0)
+            }),
+            ("grow a leaf", |f| f.set_node_dimensions("leaf", 30.0, 9.0)),
+            ("move a leaf to the outer group", |f| {
+                f.set_node_parent("leaf", Some("outer")).unwrap()
+            }),
+            ("move a node out of every group", |f| {
+                f.set_node_parent("inner", None).unwrap()
+            }),
+        ];
+        for (what, change) in changes {
+            let mut state = nested();
+            let before = hierarchy_snapshot(&state);
+            change(&mut state);
+            let after = hierarchy_snapshot(&state);
+            assert_ne!(before, after, "{what} changed nothing");
+            state.resolve_hierarchy();
+            assert_eq!(after, hierarchy_snapshot(&state), "{what}");
+        }
+    }
+
+    /// A drag that stretches its parent leftward still follows the pointer:
+    /// the parent's place moves, and the drag measures from where it now is.
+    #[test]
+    fn a_drag_that_stretches_its_parent_follows_the_pointer() {
+        let mut state = make_test_state(vec![
+            Node::new(
+                "group",
+                Position::new(20.0, 10.0),
+                (20.0, 10.0),
+                TextContent::from("g"),
+            ),
+            Node::new(
+                "child",
+                Position::new(2.0, 2.0),
+                (6.0, 3.0),
+                TextContent::from("c"),
+            )
+            .with_parent("group")
+            .with_expand_parent(true),
+        ]);
+        state
+            .render_context
+            .set_canvas_area(ratatui::layout::Rect::new(0, 0, 160, 60));
+        let before = state.node_bounds("child").unwrap();
+        drag_by(&mut state, "child", &[(-5, 0), (-10, 0), (-15, 0)]);
+        let after = state.node_bounds("child").unwrap();
+        assert_eq!(
+            after.x(),
+            before.x() - 15.0,
+            "moved with the pointer, not more"
+        );
+        let group = state.node_bounds("group").unwrap();
+        assert!(group.x() <= after.x(), "the group stretched to hold it");
     }
 
     // --- resize --------------------------------------------------------------

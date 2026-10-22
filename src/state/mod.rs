@@ -372,12 +372,6 @@ pub struct Flow<N: NodeContent = TextContent, E: EdgeContent = StepEdge> {
     ///
     /// When active, mouse clicks toggle selection without clearing others.
     pub multi_select_mode: bool,
-    /// Whether a drag operation has deferred hierarchy recomputation.
-    ///
-    /// During node dragging, each mouse move updates the node position but skips
-    /// `resolve_hierarchy()` to avoid redundant work when multiple drag events
-    /// arrive between renders. Resolved at render time or on mouse_up.
-    pub(crate) drag_hierarchy_pending: bool,
     /// Accumulated animation time in milliseconds.
     pub(crate) animation_elapsed_ms: u64,
     /// Animation speed in milliseconds per phase step (default: 120).
@@ -512,7 +506,6 @@ impl<N: NodeContent, E: EdgeContent> Flow<N, E> {
             drag_state: DragState::None,
             edge_preview: None,
             render_context: RenderContext::default(),
-            drag_hierarchy_pending: false,
             animation_elapsed_ms: 0,
             animation_speed_ms: DEFAULT_ANIMATION_SPEED_MS,
             connection_mode: ConnectionMode::default(),

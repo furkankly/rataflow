@@ -452,7 +452,8 @@ impl<N: NodeContent, E: EdgeContent> Flow<N, E> {
 
     /// Sets the position of a node.
     ///
-    /// Resolves the hierarchy on every call. To set many at once, use
+    /// Resolves what the move can reach, the node, what it holds and the
+    /// parents above it, not the whole flow. To set many at once, use
     /// [`set_node_positions`](Self::set_node_positions), which resolves once for
     /// the whole batch.
     pub fn set_node_position(&mut self, id: &str, position: impl Into<Position>) {
@@ -460,7 +461,7 @@ impl<N: NodeContent, E: EdgeContent> Flow<N, E> {
             && let Some(internal) = self.nodes.get_mut(idx)
         {
             internal.node.position = position.into();
-            self.resolve_hierarchy();
+            self.resolve_hierarchy_from(id);
         }
     }
 
@@ -471,8 +472,8 @@ impl<N: NodeContent, E: EdgeContent> Flow<N, E> {
     /// IDs are skipped.
     ///
     /// Prefer this to calling [`set_node_position`](Self::set_node_position) in a
-    /// loop: each single-node call re-resolves the hierarchy, so a batch of N costs
-    /// N passes over the graph instead of one.
+    /// loop: each single-node call looks through the flow for the node's children
+    /// and parents, so a batch of N costs N of those instead of one pass.
     ///
     /// # Example
     ///
@@ -512,7 +513,7 @@ impl<N: NodeContent, E: EdgeContent> Flow<N, E> {
         {
             internal.node.position.x += delta.x;
             internal.node.position.y += delta.y;
-            self.resolve_hierarchy();
+            self.resolve_hierarchy_from(id);
         }
     }
 
@@ -523,7 +524,7 @@ impl<N: NodeContent, E: EdgeContent> Flow<N, E> {
         {
             internal.node.width = width;
             internal.node.height = height;
-            self.resolve_hierarchy();
+            self.resolve_hierarchy_from(id);
         }
     }
 
@@ -600,7 +601,9 @@ impl<N: NodeContent, E: EdgeContent> Flow<N, E> {
         }
 
         self.invalidate_z_order();
-        self.resolve_hierarchy();
+        // Its old parent keeps its size: a parent grows to hold, and never
+        // shrinks, under either resolve.
+        self.resolve_hierarchy_from(id);
         Ok(())
     }
 

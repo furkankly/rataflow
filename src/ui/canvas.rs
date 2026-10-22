@@ -19,8 +19,6 @@ use super::handle_render::{HandleStyle, render_handle};
 
 impl<N: NodeContent, E: EdgeContent> Widget for &mut Flow<N, E> {
     fn render(self, area: Rect, buf: &mut Buffer) {
-        // Resolve any deferred hierarchy from drag events
-        self.resolve_drag_hierarchy_if_pending();
         // Recompute z-order if dirty (selection, z-index, or node changes)
         self.ensure_z_order();
 

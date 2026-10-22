@@ -376,7 +376,7 @@ When a child has `expand_parent = true`, the parent auto-grows to contain it. Th
 
 Cascading (grandchild→parent→grandparent) settles in one call because phase 2 processes bottom-up — inner expansions happen before outer ones.
 
-A `NodeExtent::Coordinates` extent bounds a node that stretches its parent: the parent grows until the extent stops the child, then stops. Coordinates are measured from the parent's corner, so when a parent grows left or up, phase 2 shifts each child's coordinates back with its position, keeping the extent where it is on screen; left behind, the extent moved with the corner, never blocked, and a node it could not hold inside its parent grew the parent a row on every resolve without end. A parent itself kept to coordinates grows only as far as they let its own position go (`keep_to`), and a child stretching it past that sticks out; grown further, phase 3 would clamp it back and leave it outside its own parent. xyflow, replayed through its own functions, measures the extent from the moving corner: a held drag against it grows the parent five rows a move until the pointer, and a node it cannot hold is left poking out of its parent. rataflow stops at the extent instead.
+A `NodeExtent::Coordinates` extent bounds a node that stretches its parent: the parent grows until the extent stops the child, then stops. Coordinates are measured from the parent's corner, so when a parent grows left or up, `grow_to_hold` shifts each child's coordinates back with its position, keeping the extent where it is on screen; left behind, the extent moved with the corner, never blocked, and a node it could not hold inside its parent grew the parent a row on every whole resolve without end. A parent itself kept to coordinates grows only as far as they let its own position go (`keep_to`), and a child stretching it past that sticks out; grown further, the placing after would clamp it back and leave it outside its own parent. xyflow, replayed through its own functions, measures the extent from the moving corner: a held drag against it grows the parent five rows a move until the pointer, and a node it cannot hold is left poking out of its parent. rataflow stops at the extent instead. The one-node resolve's property test (`one_node_resolve` in `state/hierarchy.rs`) checks this too: after every change, a second whole resolve moves nothing.
 
 ### Re-Parenting
 
@@ -404,15 +404,17 @@ Implements xyflow-compatible auto-panning during drag operations. When the curso
 
 Key file: `state/auto_pan.rs`.
 
-### Drag Hierarchy Coalescing
+### Every Change Resolves as Far as It Reaches
 
-During node dragging, `drag_hierarchy_pending` flag defers `resolve_hierarchy()` until render time or mouse-up. This avoids redundant hierarchy traversals when N drag events arrive between frames — only the last position matters.
+Positions are never left to be resolved later. A change to one node, a drag, a resize, `set_node_position`, `move_node`, `set_node_dimensions` or `set_node_parent`, runs `resolve_hierarchy_from`, which updates only what that change can reach: the node's absolute position and handle bounds, its descendants', the node grown to hold what it holds, and each parent up the chain grown to hold it while the child stretching it is `expand_parent`. A change that can reach anything, building a flow, `set_nodes`, `set_node_positions`, a layout, removing a node, runs `resolve_hierarchy` over the whole flow. Either way every position is current as soon as the call returns, so a query or an app's sync loop before the render sees where nodes are.
 
-Safe because `on_mouse_drag` computes position from `mouse_world_pos + offset` (captured at drag start) and does not read `position_absolute` or handle bounds. Each event independently overwrites `node.position`.
+The one-node resolve leaves what the whole one would: parents only ever grow under both, and nothing outside the node's subtree and its parent chain moves on screen. A node that grows left or up moves its own place, which can take it past its own extent and its children past theirs, so the one-node resolve places it again, as the whole one places everything again after growing: from the highest node that grew, descending only into a node that grew or one the placing moved, since nothing else can have changed. That keeps a growing change at the cost it had before, one scan of the nodes per node grown. Tested three ways: each one-node change, a set of drags and a set of resizes by hand, and a property test (`one_node_resolve` in `state/hierarchy.rs`) of 2,000 random hierarchies, up to twelve nodes with every origin and extent, each taking up to four random changes; after each, snapshot every node, resolve the whole flow, compare. It fails when the self-growth, the placing again or its descent is taken out.
 
-After resolving, `resolve_drag_hierarchy_if_pending` refreshes the cached `parent_absolute` in the drag state. Without this, `expand_parent` leftward/upward shifts would desync the drag offset — the parent's coordinate frame moves but the cached reference stays stale, causing amplified movement.
+It replaced two things. A drag deferred the whole resolve to the render, which saved per event and still paid one full walk a frame, and left positions stale between an event and the render for anything reading them, an app's own routing for one. And each single-node setter resolved the whole flow. Measured in release at 10,000 nodes: the whole resolve takes about 1.8 ms; one node's change takes about 13 µs outside any group, inside one or to reparent, 34 µs for a child stretching its group, and about 0.65 ms for a group of 99 dragged whole, whose every descendant is found by a scan of the nodes. A parent-to-children index would make the last cheap and was measured at 17 µs, but it is one more structure every change to the node list has to keep right, for a case still well under the whole resolve it replaced. Dragged with the mouse on the stress example's 10,000-node chain, zoomed in far enough to grab a node by its body, a frame takes 2.5 ms against 4.4 ms at one event a frame, and 2.8 ms against 4.5 ms at eight: each event costs about 25 µs more, and the render no longer walks the whole flow.
 
-Key files: `state/mod.rs` (flag + resolve), `state/mouse.rs` (sets flag), `ui/canvas.rs` (resolves before drawing).
+After a drag's update, the drag refreshes its cached `parent_absolute`. A parent grown leftward or upward moves its own place, and a stale reference would amplify the next move.
+
+Key files: `state/hierarchy.rs` (`resolve_hierarchy_from`, `place_subtree` and `place`, and `place_in_parent` and `grow_to_hold`, shared with `resolve_hierarchy`), `state/graph.rs` (the single-node setters), `state/mouse.rs` and `state/auto_pan.rs` (the two places a drag moves a node).
 
 ### DragState Machine
 
@@ -515,7 +517,7 @@ ReconnectingEdge (branches from handle hits when a selected reconnectable edge e
 | Consistent NodeClicked timing | Always fires on mouse-up, whether via `MovingNode` (threshold not exceeded) or `AwaitingNodeClick` |
 | Connection validation feedback | `EdgePreview.is_valid` updated each drag event, drives preview color |
 | Connection normalization | Starting from target handle swaps source/target on completion |
-| Hierarchy coalescing | `MovingNode` drag sets `drag_hierarchy_pending`, resolved at render or mouse-up |
+| Changes resolve as far as they reach | A drag, a resize and each single-node setter run `resolve_hierarchy_from`; whole-flow changes run `resolve_hierarchy` |
 | Locked mode bypass | Left-click goes directly to `Panning` (skips hit testing), handled in `handle_mouse_event` |
 
 Key files: `state/mouse.rs` (DragState, on_mouse_down/drag/up, hit_test), `state/edge_preview.rs` (EdgePreview), `state/event_handlers.rs` (handle_mouse_event, CancelConnection).
