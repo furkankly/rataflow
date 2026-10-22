@@ -251,28 +251,39 @@ mod sugiyama {
             let layouts = from_edges(&graph_edges, &config);
 
             for (result, _, _) in &layouts {
+                // Sugiyama orders siblings to minimise edge crossings, but where
+                // orderings tie — a plain fan-out, where every arrangement crosses
+                // nothing — the tie-break lands reversed from the order the nodes
+                // were declared in, so `a --> b, a --> c` renders c before b.
+                // Mirroring a whole component is a reflection: it preserves the
+                // crossing count exactly, so the minimisation is untouched and only
+                // the tie-break flips back to declaration order.
+                let sibling_extent = result.iter().map(|(_, (x, _))| *x).fold(f64::MIN, f64::max);
+
                 for (vertex_id, (x, y)) in result {
                     if *vertex_id >= self.nodes.len() {
                         continue;
                     }
 
+                    let sibling = sibling_extent - *x;
+
                     // sugiyama x = sibling position, y = rank/layer
                     let (pos_x, pos_y) = match layout.direction {
                         LayoutDirection::TopToBottom => (
-                            *x * sibling_spacing + margin,
+                            sibling * sibling_spacing + margin,
                             *y * rank_spacing_total + margin,
                         ),
                         LayoutDirection::BottomToTop => (
-                            *x * sibling_spacing + margin,
+                            sibling * sibling_spacing + margin,
                             -*y * rank_spacing_total + margin,
                         ),
                         LayoutDirection::LeftToRight => (
                             *y * rank_spacing_total + margin,
-                            *x * sibling_spacing + margin,
+                            sibling * sibling_spacing + margin,
                         ),
                         LayoutDirection::RightToLeft => (
                             -*y * rank_spacing_total + margin,
-                            *x * sibling_spacing + margin,
+                            sibling * sibling_spacing + margin,
                         ),
                     };
 
@@ -443,6 +454,46 @@ mod tests {
             assert_eq!(a.target_position, HandlePosition::Top);
             assert_eq!(b.source_position, HandlePosition::Bottom);
             assert_eq!(b.target_position, HandlePosition::Top);
+        }
+
+        #[test]
+        fn siblings_keep_declaration_order() {
+            // A fan-out has no crossings to minimise, so every sibling ordering
+            // ties and the layout is free to pick any of them. It should pick the
+            // one the caller wrote down.
+            let ids = ["a", "b", "c", "d", "e"];
+            let nodes: Vec<Node<TextContent>> = std::iter::once("root")
+                .chain(ids)
+                .map(|id| Node::new(id, (0.0, 0.0), (10.0, 3.0), TextContent::from(id)))
+                .collect();
+            let edges: Vec<Edge<StepEdge>> = ids
+                .iter()
+                .enumerate()
+                .map(|(i, id)| Edge::new(format!("e{i}"), "root", *id))
+                .collect();
+
+            let mut flow = Flow::with_graph(nodes, edges).unwrap();
+            flow.apply_layout(Sugiyama::vertical());
+
+            let xs: Vec<f64> = ids
+                .iter()
+                .map(|id| flow.node(id).unwrap().position.x)
+                .collect();
+            assert!(
+                xs.windows(2).all(|w| w[0] < w[1]),
+                "siblings should run left to right in declaration order, got {xs:?}"
+            );
+
+            // Horizontal flow stacks siblings on the other axis; same rule applies.
+            flow.apply_layout(Sugiyama::horizontal());
+            let ys: Vec<f64> = ids
+                .iter()
+                .map(|id| flow.node(id).unwrap().position.y)
+                .collect();
+            assert!(
+                ys.windows(2).all(|w| w[0] < w[1]),
+                "siblings should run top to bottom in declaration order, got {ys:?}"
+            );
         }
 
         #[test]
