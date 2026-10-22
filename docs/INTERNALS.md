@@ -376,6 +376,8 @@ When a child has `expand_parent = true`, the parent auto-grows to contain it. Th
 
 Cascading (grandchild→parent→grandparent) settles in one call because phase 2 processes bottom-up — inner expansions happen before outer ones.
 
+A `NodeExtent::Coordinates` extent bounds a node that stretches its parent: the parent grows until the extent stops the child, then stops. Coordinates are measured from the parent's corner, so when a parent grows left or up, phase 2 shifts each child's coordinates back with its position, keeping the extent where it is on screen; left behind, the extent moved with the corner, never blocked, and a node it could not hold inside its parent grew the parent a row on every resolve without end. A parent itself kept to coordinates grows only as far as they let its own position go (`keep_to`), and a child stretching it past that sticks out; grown further, phase 3 would clamp it back and leave it outside its own parent. xyflow, replayed through its own functions, measures the extent from the moving corner: a held drag against it grows the parent five rows a move until the pointer, and a node it cannot hold is left poking out of its parent. rataflow stops at the extent instead.
+
 ### Re-Parenting
 
 `Node::position` is stored relative to the parent, so moving a node between parents is two changes, not one: the `parent_id`, and a rebase of the coordinates. `set_node_parent` does both, and holds the node still on screen while doing it.

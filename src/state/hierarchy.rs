@@ -207,6 +207,34 @@ impl<N: NodeContent, E: EdgeContent> Flow<N, E> {
                     }
                 }
 
+                // A parent kept to coordinates grows only as far as they let its own
+                // position go, and what it holds past that sticks out: grown further,
+                // placing it would clamp it back and leave it outside its own parent.
+                let gp_idx = self.nodes[parent_idx]
+                    .node
+                    .parent_id
+                    .as_ref()
+                    .and_then(|gid| self.node_lookup.get(gid.as_str()).copied());
+                if let Some(NodeExtent::Coordinates(c)) = self.nodes[parent_idx].node.extent
+                    && let Some(gp) = gp_idx
+                {
+                    let at = self.nodes[gp].position_absolute;
+                    let origin = self.nodes[parent_idx].node.origin;
+                    let (left, right) = keep_to(
+                        (expanded_rect.x(), expanded_rect.right()),
+                        origin.x,
+                        (at.x + c.min.x, at.x + c.max.x),
+                        (parent_rect.x(), parent_rect.right()),
+                    );
+                    let (top, bottom) = keep_to(
+                        (expanded_rect.y(), expanded_rect.bottom()),
+                        origin.y,
+                        (at.y + c.min.y, at.y + c.max.y),
+                        (parent_rect.y(), parent_rect.bottom()),
+                    );
+                    expanded_rect = FlowRect::from_coords(left, top, right - left, bottom - top);
+                }
+
                 // Skip if no expansion needed
                 if expanded_rect == parent_rect {
                     continue;
@@ -235,21 +263,26 @@ impl<N: NodeContent, E: EdgeContent> Flow<N, E> {
 
                 // Recompute parent's position_absolute for cascade correctness
                 let origin_pos = get_position_with_origin(&self.nodes[parent_idx].node);
-                let gp_idx = self.nodes[parent_idx]
-                    .node
-                    .parent_id
-                    .as_ref()
-                    .and_then(|gid| self.node_lookup.get(gid.as_str()).copied());
                 self.nodes[parent_idx].position_absolute = match gp_idx {
                     Some(idx) => self.nodes[idx].position_absolute + origin_pos,
                     None => origin_pos,
                 };
 
-                // Counter-adjust ALL children to preserve their absolute positions
+                // Every child back by the shift, so each stays where it is on screen,
+                // and its coordinates with it: they are measured from the corner that
+                // just moved, and left behind they would let the child out further
+                // with every growth instead of stopping it.
                 if let Some(children) = parent_children.get(&parent_idx) {
                     for &child_idx in children {
-                        self.nodes[child_idx].node.position.x += x_shift;
-                        self.nodes[child_idx].node.position.y += y_shift;
+                        let child = &mut self.nodes[child_idx].node;
+                        child.position.x += x_shift;
+                        child.position.y += y_shift;
+                        if let Some(NodeExtent::Coordinates(c)) = &mut child.extent {
+                            c.min.x += x_shift;
+                            c.min.y += y_shift;
+                            c.max.x += x_shift;
+                            c.max.y += y_shift;
+                        }
                     }
                 }
             }
@@ -257,6 +290,24 @@ impl<N: NodeContent, E: EdgeContent> Flow<N, E> {
 
         expansion_occurred
     }
+}
+
+/// One axis of a grown box, `(start, end)`, cut back so the point its
+/// position names, `origin` of the way along, stays within `(min, max)`; never
+/// smaller than the box it grew from.
+fn keep_to(
+    (mut start, mut end): (f64, f64),
+    origin: f64,
+    (min, max): (f64, f64),
+    (from_start, from_end): (f64, f64),
+) -> (f64, f64) {
+    let at = start + origin * (end - start);
+    if at < min && origin < 1.0 {
+        start = (min - origin * end) / (1.0 - origin);
+    } else if at > max && origin > 0.0 {
+        end = (max - (1.0 - origin) * start) / origin;
+    }
+    (start.min(from_start), end.max(from_end))
 }
 
 #[cfg(test)]
@@ -572,6 +623,33 @@ mod tests {
         let p = state.internal_node("parent").unwrap();
         assert_eq!(p.node.width, 120.0);
         assert_eq!(p.node.height, 120.0);
+    }
+
+    #[test]
+    fn test_expand_parent_settles_against_coordinates() {
+        use crate::types::{CoordinateExtent, NodeExtent, NodeOrigin};
+
+        // Sixteen rows tall, reaching sixteen above its parent's top: the
+        // parent grows once to hold it, its coordinates move with it, and
+        // resolving again changes nothing.
+        let parent = Node::new("parent", (0.0, 0.0), (2.0, 2.0), TextContent::from("P"));
+        let child = Node::new("child", (0.0, 0.0), (1.0, 16.0), TextContent::from("C"))
+            .with_parent("parent")
+            .with_expand_parent(true)
+            .with_origin(NodeOrigin::BOTTOM_RIGHT)
+            .with_extent(NodeExtent::Coordinates(CoordinateExtent::from_coords(
+                -5.0, -5.0, 30.0, 15.0,
+            )));
+
+        let mut state: Flow<TextContent, StepEdge> =
+            Flow::with_graph(vec![parent, child], vec![]).unwrap();
+        for _ in 0..3 {
+            state.resolve_hierarchy();
+            let p = state.internal_node("parent").unwrap();
+            assert_eq!((p.position_absolute.y, p.node.height), (-16.0, 18.0));
+            let c = state.internal_node("child").unwrap();
+            assert_eq!(c.position_absolute.y, -16.0);
+        }
     }
 
     #[test]

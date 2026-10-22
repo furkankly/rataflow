@@ -88,6 +88,11 @@ pub struct Node<N = ()> {
     #[cfg_attr(feature = "serde", serde(default))]
     pub extent: Option<NodeExtent>,
     /// Whether to expand parent to fit this node.
+    ///
+    /// A `NodeExtent::Coordinates` extent still bounds the node: the parent
+    /// grows until the extent stops it, and the extent stays where it is on
+    /// screen while it does. A parent kept to coordinates grows only as far
+    /// as they let it, and a child stretching it past that sticks out.
     #[cfg_attr(feature = "serde", serde(default))]
     pub expand_parent: bool,
     /// Whether the node blocks content behind it.
