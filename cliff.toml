@@ -47,11 +47,18 @@ body = """
 
 {% if version %}
     {% if previous.version %}
-      **Full Changelog**: {{ self::remote_url() }}/compare/{{ previous.version }}...{{ version }}
+      **Full Changelog**: {{ self::remote_url() }}/compare/{{ self::tag(version=previous.version) }}...{{ self::tag(version=version) }}
     {% endif %}
 {% else -%}
   {% raw %}\n{% endraw %}
 {% endif %}
+
+{%- macro tag(version) -%}
+{#- The tag a version was released under. release-plz passes the bare version,
+    git-cliff on its own the tag name, and the tags are `rataflow-v<version>`:
+    a bare version links to a tag that does not exist. -#}
+rataflow-v{{ version | trim_start_matches(pat="rataflow-") | trim_start_matches(pat="v") }}
+{%- endmacro -%}
 
 {%- macro remote_url() -%}
 {#- release-plz drives git-cliff with its own remote context, where the repo is
