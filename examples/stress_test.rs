@@ -670,9 +670,10 @@ fn run_headless(
     ]);
 
     loop {
+        // A frame is the move and its render, so the move is timed too.
+        let render_start = Instant::now();
         suite.step(&mut flow, cols, rows);
 
-        let render_start = Instant::now();
         terminal.draw(|frame| {
             let area = frame.area();
             frame.render_widget(
@@ -792,13 +793,13 @@ fn run_interactive(
             break;
         }
 
-        // Benchmark mutation step (before render)
+        // Benchmark mutation step (before render, timed with it)
+        let render_start = Instant::now();
         if let Some(s) = &mut suite {
             s.step(&mut flow, cols, rows);
         }
 
         // Render
-        let render_start = Instant::now();
         terminal.draw(|frame| {
             let area = render_shell(frame, frame.area(), &meta());
 
