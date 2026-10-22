@@ -34,6 +34,9 @@ pub(crate) mod serde_defaults {
     pub fn handle_position_left() -> super::HandlePosition {
         super::HandlePosition::Left
     }
+    pub fn border_type_rounded() -> ratatui::widgets::BorderType {
+        ratatui::widgets::BorderType::Rounded
+    }
 }
 
 // Re-export all public types

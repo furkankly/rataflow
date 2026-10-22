@@ -18,11 +18,30 @@ use crate::types::{HandlePosition, Node, Position};
 use super::edge_path::{Path, compute_step_path, compute_straight_path};
 use super::edge_render::EdgeStyle;
 
-/// Renders centered text inside a node frame.
+/// Where a [`TextContent`]'s text sits inside its frame.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+pub enum TextAnchor {
+    /// In the middle, both ways: a node's label.
+    #[default]
+    Center,
+    /// From the top-left, a cell in from the border: a group's name, leaving
+    /// the rest of the frame to what it holds.
+    TopLeft,
+}
+
+/// Renders text inside a node frame, where `anchor` puts it.
 ///
-/// This is an internal helper for [`TextContent`]. The text is centered both
-/// horizontally and vertically within the inner area (accounting for borders).
-fn render_node_text(area: Rect, lines: &[String], text_style: Style, buf: &mut Buffer) {
+/// This is an internal helper for [`TextContent`]. Centred text is centred
+/// both horizontally and vertically within the inner area (accounting for
+/// borders).
+fn render_node_text(
+    area: Rect,
+    lines: &[String],
+    anchor: TextAnchor,
+    text_style: Style,
+    buf: &mut Buffer,
+) {
     if area.height < 3 || area.width < 3 || lines.is_empty() {
         return;
     }
@@ -32,7 +51,10 @@ fn render_node_text(area: Rect, lines: &[String], text_style: Style, buf: &mut B
     let lines_to_draw = lines.len().min(max_lines);
 
     // Calculate starting y to center the lines vertically
-    let start_y = inner.y + (inner.height.saturating_sub(lines_to_draw as u16)) / 2;
+    let start_y = match anchor {
+        TextAnchor::Center => inner.y + (inner.height.saturating_sub(lines_to_draw as u16)) / 2,
+        TextAnchor::TopLeft => inner.y,
+    };
 
     for (i, line) in lines.iter().take(lines_to_draw).enumerate() {
         let y = start_y + i as u16;
@@ -40,8 +62,14 @@ fn render_node_text(area: Rect, lines: &[String], text_style: Style, buf: &mut B
             break;
         }
 
-        let label_x = inner.x + (inner.width.saturating_sub(line.len() as u16)) / 2;
-        let truncated: String = line.chars().take(inner.width as usize).collect();
+        let (label_x, room) = match anchor {
+            TextAnchor::Center => (
+                inner.x + (inner.width.saturating_sub(line.len() as u16)) / 2,
+                inner.width,
+            ),
+            TextAnchor::TopLeft => (inner.x + 1, inner.width.saturating_sub(1)),
+        };
+        let truncated: String = line.chars().take(room as usize).collect();
         buf.set_string(label_x, y, &truncated, text_style);
     }
 }
@@ -80,7 +108,7 @@ mod text_serde {
 /// # Example
 ///
 /// ```no_run
-/// use rataflow::{Node, TextContent, Position};
+/// use rataflow::{Node, TextAnchor, TextContent, Position};
 /// use ratatui::style::{Color, Style};
 ///
 /// // Single line
@@ -92,6 +120,9 @@ mod text_serde {
 /// // With custom style override
 /// let content = TextContent::from("Custom")
 ///     .with_border_style(Style::default().fg(Color::Green));
+///
+/// // A group's name, at its top-left, leaving the rest to what it holds
+/// let content = TextContent::from("Services").with_text_anchor(TextAnchor::TopLeft);
 /// ```
 #[derive(Debug, Clone)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
@@ -101,6 +132,15 @@ pub struct TextContent {
     pub text: Text<'static>,
     /// Optional title shown in the border.
     pub title: Option<String>,
+    /// Where the text sits inside the frame. Default is [`TextAnchor::Center`].
+    #[cfg_attr(feature = "serde", serde(default))]
+    pub text_anchor: TextAnchor,
+    /// The border drawn around the node. Default is [`BorderType::Rounded`].
+    #[cfg_attr(
+        feature = "serde",
+        serde(default = "crate::types::serde_defaults::border_type_rounded")
+    )]
+    pub border_type: BorderType,
 
     /// Style for the node border.
     pub border_style: Option<Style>,
@@ -123,6 +163,8 @@ impl TextContent {
         Self {
             text: text.into(),
             title: None,
+            text_anchor: TextAnchor::Center,
+            border_type: BorderType::Rounded,
             border_style: None,
             text_style: None,
             background: None,
@@ -157,6 +199,12 @@ impl TextContent {
         }
     }
 
+    /// Sets where the text sits inside the frame.
+    pub fn with_text_anchor(mut self, anchor: TextAnchor) -> Self {
+        self.text_anchor = anchor;
+        self
+    }
+
     /// Sets the title shown in the border.
     pub fn with_title(mut self, title: impl Into<String>) -> Self {
         self.title = Some(title.into());
@@ -180,6 +228,12 @@ impl TextContent {
     /// Returns the height needed to display this text (number of lines).
     pub fn height(&self) -> usize {
         self.text.height().max(1) // At least 1 for empty content
+    }
+
+    /// Sets the border drawn around the node.
+    pub fn with_border_type(mut self, border_type: BorderType) -> Self {
+        self.border_type = border_type;
+        self
     }
 
     /// Sets the border style for normal state.
@@ -256,7 +310,7 @@ impl NodeContent for TextContent {
         let (border_style, text_style, background) = self.resolve_styles(ctx.theme, ctx.selected);
 
         let mut block = Block::bordered()
-            .border_type(BorderType::Rounded)
+            .border_type(self.border_type)
             .border_style(border_style);
         if let Some(ref title) = self.title {
             block = block.title(title.as_str());
@@ -266,7 +320,7 @@ impl NodeContent for TextContent {
         }
         block.render(ctx.area, buf);
         let lines: Vec<String> = self.text.lines.iter().map(|l| l.to_string()).collect();
-        render_node_text(ctx.area, &lines, text_style, buf);
+        render_node_text(ctx.area, &lines, self.text_anchor, text_style, buf);
     }
 }
 
@@ -774,6 +828,31 @@ impl EdgeContent for FloatingEdge {
 mod tests {
     use super::*;
     use crate::types::Rect;
+
+    /// Top-left text starts a cell in from the border on the first row
+    /// inside; centred text sits in the middle.
+    #[test]
+    fn text_sits_where_its_anchor_puts_it() {
+        let area = ratatui::layout::Rect::new(0, 0, 12, 5);
+        let mut buf = Buffer::empty(area);
+        render_node_text(
+            area,
+            &["CI".into()],
+            TextAnchor::TopLeft,
+            Style::default(),
+            &mut buf,
+        );
+        assert_eq!(buf[(2, 1)].symbol(), "C");
+        let mut buf = Buffer::empty(area);
+        render_node_text(
+            area,
+            &["CI".into()],
+            TextAnchor::Center,
+            Style::default(),
+            &mut buf,
+        );
+        assert_eq!(buf[(5, 2)].symbol(), "C");
+    }
 
     fn rect(x: f64, y: f64, w: f64, h: f64) -> Rect {
         Rect::from_coords(x, y, w, h)

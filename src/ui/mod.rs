@@ -36,7 +36,8 @@ mod minimap;
 
 pub use background::{Background, BackgroundStyle, BackgroundVariant};
 pub use builtins::{
-    FloatingAttachment, FloatingEdge, FloatingRoute, StepEdge, StraightEdge, TextContent,
+    FloatingAttachment, FloatingEdge, FloatingRoute, StepEdge, StraightEdge, TextAnchor,
+    TextContent,
 };
 pub use controls::{Controls, ControlsOrientation, ControlsPosition, ControlsStyle};
 pub use edge_path::{Path, compute_step_path, compute_straight_path};
