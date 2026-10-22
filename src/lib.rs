@@ -28,8 +28,12 @@ pub use error::Error;
 #[cfg(feature = "termwiz")]
 pub use input::termwiz_helpers;
 pub use input::{KeyCode, KeyEvent, Modifiers, MouseButton, MouseEvent, MouseEventKind};
+#[cfg(feature = "dagre")]
+pub use layout::{Dagre, DagrePlan};
 #[cfg(feature = "sugiyama")]
-pub use layout::{IntoEdge, LayoutDirection, Sugiyama};
+pub use layout::{IntoEdge, Sugiyama};
+#[cfg(any(feature = "sugiyama", feature = "dagre"))]
+pub use layout::{Layout, LayoutDirection};
 pub use state::Direction;
 pub use state::EdgePreview;
 pub use state::Flow;

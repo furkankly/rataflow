@@ -73,7 +73,8 @@ rataflow = "0.1"
 
 **Layout**
 - Automatic layered layout via Sugiyama, with configurable direction, spacing, and margins
-- Or positions from any external algorithm via `set_node_positions`, available with the built-in layout compiled out
+- Or dagre's, via dugong: nodes sized to their own content, room made for edge labels, and groups laid out with their children inside
+- Or positions from any external algorithm via `set_node_positions`, available with the built-in layouts compiled out
 
 **Integration**
 - Backend-agnostic input for crossterm, termion, termwiz, and WASM (via ratzilla)
@@ -304,6 +305,7 @@ rataflow renders to a flat cell buffer on a WebGL2 canvas via [ratzilla](https:/
 - `termwiz`: event conversion for the termwiz backend
 - `ratzilla`: WebAssembly support via ratzilla
 - `sugiyama` (default): automatic graph layout
+- `dagre`: dagre's layout through [dugong](https://crates.io/crates/dugong), which sizes nodes, makes room for edge labels and lays out groups; needs Rust 1.95
 - `serde`: serialization of graph snapshots
 
 ## Contributing

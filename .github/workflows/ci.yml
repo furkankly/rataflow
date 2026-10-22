@@ -80,6 +80,8 @@ jobs:
             args: --lib --no-default-features
           - name: sugiyama only
             args: --lib --no-default-features --features sugiyama
+          - name: dagre only
+            args: --lib --no-default-features --features dagre
           - name: serde only
             args: --lib --no-default-features --features serde
           - name: crossterm backend
@@ -147,24 +149,40 @@ jobs:
       - name: Verify the published tarball
         run: cargo publish --dry-run --locked
 
+  # `dagre` needs dugong, whose floor is above the crate's own: every other
+  # feature is checked on rust-version, and dagre on dugong's rust-version, both
+  # read from the manifests so neither can drift from what is published.
   msrv:
     name: MSRV
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
-      - name: Read rust-version from Cargo.toml
+      - name: Read rust-version from the manifests
         id: msrv
         run: |
           version=$(cargo metadata --no-deps --format-version 1 \
             | jq -r '.packages[] | select(.name == "rataflow") | .rust_version')
+          features=$(cargo metadata --no-deps --format-version 1 \
+            | jq -r '.packages[] | select(.name == "rataflow")
+              | .features | keys - ["default", "dagre"] | join(",")')
+          dagre=$(cargo metadata --format-version 1 --locked --all-features \
+            | jq -r '.packages[] | select(.name == "dugong") | .rust_version')
           echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "features=$features" >> "$GITHUB_OUTPUT"
+          echo "dagre=$dagre" >> "$GITHUB_OUTPUT"
       - name: Install Rust ${{ steps.msrv.outputs.version }}
         uses: dtolnay/rust-toolchain@master
         with:
           toolchain: ${{ steps.msrv.outputs.version }}
       - uses: Swatinem/rust-cache@v2
       - name: Check
-        run: cargo check --lib --locked --all-features
+        run: cargo check --lib --locked --features ${{ steps.msrv.outputs.features }}
+      - name: Install Rust ${{ steps.msrv.outputs.dagre }}
+        uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: ${{ steps.msrv.outputs.dagre }}
+      - name: Check dagre
+        run: cargo check --lib --locked --no-default-features --features dagre
 
   typos:
     name: Typos

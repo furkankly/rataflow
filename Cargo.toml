@@ -40,6 +40,8 @@ targets = ["x86_64-unknown-linux-gnu"]
 [features]
 default = ["sugiyama", "crossterm"]
 sugiyama = ["dep:rust-sugiyama"]
+# Needs Rust 1.95, dugong's floor, above the crate's own.
+dagre = ["dep:dugong"]
 serde = ["dep:serde", "ratatui/serde"]
 
 # Backend event support - enables From impls for event conversion
@@ -54,6 +56,7 @@ ratatui = { version = "0.30", default-features = false }
 thiserror = "2"
 serde = { version = "1", features = ["derive"], optional = true }
 rust-sugiyama = { version = "0.4", optional = true }
+dugong = { version = "0.9", optional = true }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 ratzilla = { version = "0.3", optional = true }

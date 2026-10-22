@@ -100,6 +100,7 @@
 //! | [`Flow::set_handles_hidden`] | Show or hide all handles on a node |
 //! | [`Flow::set_handle_hidden`] | Show or hide a single handle by ID |
 //! | [`Flow::set_node_positions`] | Set many node positions at once, resolving the hierarchy once |
+//! | [`Flow::apply_layout`] | Position every node with a built-in layout (needs `sugiyama` or `dagre`) |
 //!
 //! ## Selection
 //!

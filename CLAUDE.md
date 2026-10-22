@@ -51,7 +51,7 @@ src/
 ├── content.rs  # Extension point: NodeContent, EdgeContent traits + render contexts
 ├── input.rs    # Backend-agnostic input types (KeyEvent, MouseEvent)
 ├── error.rs    # Structured error types with thiserror
-└── layout.rs   # Layout algorithms (feature-gated: `sugiyama`)
+└── layout.rs   # Layout algorithms (feature-gated: `sugiyama`, `dagre`)
 ```
 
 `types`, `state`, `ui` are the three layers. The standalone modules (`actions`, `content`, `input`, `error`, `layout`) are library-wide concerns — their names speak for themselves.
@@ -106,7 +106,7 @@ All tests are inline `#[cfg(test)]` modules — no separate `tests/` directory.
 
 ## Dependencies
 
-Minimal. Three core deps (`ratatui`, `thiserror`, and optionally `rust-sugiyama`). Do not add new dependencies without strong justification — especially for something achievable with std.
+Minimal. Two core deps (`ratatui`, `thiserror`), plus the optional layout engines (`rust-sugiyama`, and `dugong` for dagre). Do not add new dependencies without strong justification — especially for something achievable with std.
 
 ## Running
 
