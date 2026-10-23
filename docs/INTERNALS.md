@@ -160,7 +160,9 @@ A 1-cell difference on typical node widths (10-30+ cells) is usually imperceptib
 
 **Minimap exception:** the minimap scales dimensions independently (not edge-derived), so it uses `round()` to ensure equal-width nodes always get equal minimap width regardless of position. It can afford this because it has no handles or edges to align with, and at minimap scale (2-3 cell node widths) a 1-cell difference would be 33-50% — far too visible.
 
-Known edge case: at high zoom with fractional pan, handles can be 1 cell off. Acceptable because it's rare and handles/edges stay aligned.
+**Whole-cell pans:** the table assumes the node's top lands on a whole cell, which at zoom 1 means a whole pan. Mouse and keyboard pans move by whole cells, but centering is free to land on a half: a 3-tall node centred in an even-height canvas gets a pan of x.5, where its side handle at `y + 1.5` floors to the bottom row, over the corner. So the views the library chooses (`center_on`, `center_on_selected`, `fit_view`) round the pan up to a whole cell. Up rather than down because rendering floors: content moved right or down by under a cell keeps an edge on a whole cell in that cell, while moved left or up it drops one, and a fitted view with no padding would lose its first column. The same reasoning as the +0.5 below: pick the adjustment the floor absorbs. A pan a hair above a whole cell counts as that cell, since float error alone would otherwise round it up a whole cell: a layout at the origin fitted exactly, 49 cells into 32, gets 1.8e-15 for a pan of 0. Where the near edge's `x * zoom` carries error of its own, a rare fitted view still loses a column; ending that would take a tolerance at the render floor too.
+
+Motion keeps its fraction. Auto-pan moves the dragged node by exactly what it pans, and `zoom_around` holds the point under the cursor, so after either, and at any fractional zoom, a handle can sit 1 cell off until the next fit or centering. Acceptable because handles and edges stay aligned.
 
 ### Cell-Center Compensation in terminal_to_canvas
 

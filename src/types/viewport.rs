@@ -138,10 +138,21 @@ impl Viewport {
         self.y = canvas_pos.y - world_point.y * self.zoom;
     }
 
-    /// Centers the viewport on a point in world space.
+    /// Centers the viewport on a point in world space, to the cell.
+    ///
+    /// The pan is rounded up to a whole cell. Rendering floors, so a point half
+    /// a cell into a node, a side handle on an odd side, needs the node's top on
+    /// a whole cell: at a pan of 8.5 a handle at `y + 1.5` lands on the node's
+    /// bottom row, over its corner, and an odd number of spare rows makes that
+    /// pan. Up rather than down keeps a fitted view on the canvas: moved right
+    /// by under a cell, an edge on a whole cell stays on it; moved left, it
+    /// drops one.
     pub fn center_on(&mut self, world_point: Position, canvas_size: Dimensions) {
-        self.x = canvas_size.width / 2.0 - world_point.x * self.zoom;
-        self.y = canvas_size.height / 2.0 - world_point.y * self.zoom;
+        // A pan a hair above a whole cell is that cell, off by float error alone;
+        // rounded up, it would move the view a whole cell.
+        let snap = |pan: f64| (pan - 1e-9).ceil();
+        self.x = snap(canvas_size.width / 2.0 - world_point.x * self.zoom);
+        self.y = snap(canvas_size.height / 2.0 - world_point.y * self.zoom);
     }
 
     /// Fits the viewport to show all the given bounds (in world space).
@@ -372,6 +383,42 @@ mod tests {
         let canvas_pos = vp.world_to_canvas(point);
         assert_eq!(canvas_pos.x, 50.0); // canvas width / 2
         assert_eq!(canvas_pos.y, 40.0); // canvas height / 2
+    }
+
+    /// A node 3 tall in a canvas 20 tall would centre at a pan of 8.5, where
+    /// its side handle at `y + 1.5` floors to the bottom row, the corner's.
+    #[test]
+    fn centring_lands_on_a_whole_cell() {
+        let mut vp = Viewport::default();
+        vp.center_on(Position::new(2.5, 1.5), Dimensions::new(41.0, 20.0));
+        assert_eq!((vp.x, vp.y), (18.0, 9.0));
+        let top = (0.0 + vp.y).floor();
+        assert_eq!(
+            (1.5 + vp.y).floor(),
+            top + 1.0,
+            "the handle is on the middle row"
+        );
+    }
+
+    /// Fitted with no padding, content fills the width exactly. A pan rounded
+    /// down would push its first column off the canvas; one a hair above a
+    /// whole cell, rounded up, would push its last. Fitting 49 cells at the
+    /// origin into 32 gives 1.8e-15 for a pan of 0.
+    #[test]
+    fn fitting_keeps_every_column() {
+        for (bounds, width) in [
+            (Rect::from_coords(1.0, 0.0, 27.0, 3.0), 41.0),
+            (Rect::from_coords(0.0, 0.0, 49.0, 3.0), 32.0),
+        ] {
+            let mut vp = Viewport::default();
+            assert!(vp.fit_bounds(bounds, Dimensions::new(width, 20.0), 0.0, 0.1, 4.0));
+            let left = (bounds.x() * vp.zoom + vp.x).floor();
+            let right = (bounds.right() * vp.zoom + vp.x).floor();
+            assert!(
+                left >= 0.0 && right <= width,
+                "cells {left}..{right} on a canvas {width} wide"
+            );
+        }
     }
 
     #[test]
