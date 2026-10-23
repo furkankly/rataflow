@@ -155,8 +155,20 @@ fn render_edges<N: NodeContent, E: EdgeContent>(
             let source_offset = path.source_position.edge_endpoint_render_offset();
             let target_offset = path.target_position.edge_endpoint_render_offset();
 
-            // Cull edges whose full path bounds are off-screen
-            if !path.bounds().intersects(visible_area) {
+            // Cull edges whose drawing is off-screen. That reaches a cell past the
+            // path's bounds: a point draws into the cell below and right of it, so
+            // a straight line on the top row has no height and only touches the
+            // visible area, and an end at a top or left handle is offset a cell
+            // up or left. So the bounds grow a cell each way before the test.
+            let bounds = path.bounds();
+            let cell = 1.0 / viewport.zoom;
+            let drawn = crate::Rect::from_coords(
+                bounds.x() - cell,
+                bounds.y() - cell,
+                bounds.width() + 2.0 * cell,
+                bounds.height() + 2.0 * cell,
+            );
+            if !drawn.intersects(visible_area) {
                 continue;
             }
 
@@ -572,5 +584,36 @@ mod tests {
         // Opaque blocks the character but preserves destination bg
         assert_eq!(dest[(0, 0)].symbol(), " ");
         assert_eq!(dest[(0, 0)].bg, Color::DarkGray);
+    }
+
+    /// A straight edge has no height, so on the top row its bounds only touch
+    /// the visible area; it is still drawn there.
+    #[test]
+    fn edge_on_the_top_row_is_drawn() {
+        use crate::types::{Edge, HandlePosition, Node, Position};
+        use crate::ui::TextContent;
+
+        let node = |id: &str, x: f64| {
+            Node::new(
+                id,
+                Position::new(x, 0.0),
+                (10.0, 4.0),
+                TextContent::from(id),
+            )
+            .with_source_position(HandlePosition::Right)
+            .with_target_position(HandlePosition::Left)
+        };
+        let mut flow: Flow = Flow::with_graph(
+            vec![node("a", 0.0), node("b", 30.0)],
+            vec![Edge::new("e", "a", "b")],
+        )
+        .unwrap();
+        let area = Rect::new(0, 0, 40, 4);
+        // The handles sit at y = 2; pan them onto the top row.
+        flow.viewport.y = -2.0;
+        let mut buf = Buffer::empty(area);
+        flow.render(area, &mut buf);
+
+        assert_ne!(buf[(20, 0)].symbol(), " ", "the line between the nodes");
     }
 }
