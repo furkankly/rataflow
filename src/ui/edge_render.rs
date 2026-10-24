@@ -457,8 +457,8 @@ pub(crate) fn render_path(
         return;
     }
 
-    // Clip to canvas bounds
-    let clipped_points = clip_path_to_rect(
+    // Clip to canvas bounds, into the pieces left on the canvas
+    let pieces = clip_path_to_rect(
         &terminal_points,
         canvas_area.x as i32,
         canvas_area.y as i32,
@@ -466,27 +466,26 @@ pub(crate) fn render_path(
         (canvas_area.y + canvas_area.height) as i32,
     );
 
-    if clipped_points.len() < 2 {
+    if pieces.iter().all(|piece| piece.len() < 2) {
         return;
     }
 
     // First pass: identify all corner positions so we can exclude them from segment rendering.
     // This prevents a single edge's segments from merging at its own corners (which would
-    // produce ┼ instead of the correct corner char).
+    // produce ┼ instead of the correct corner char). A piece's ends are where the path
+    // leaves the canvas, not corners, so windows stay within a piece.
     let mut corner_positions: HashSet<(i32, i32)> = HashSet::new();
-    if clipped_points.len() >= 3 {
-        for window in clipped_points.windows(3) {
-            let a = window[0];
-            let b = window[1];
-            let c = window[2];
-            if corner_kind_at(a, b, c).is_some() {
-                corner_positions.insert(b);
-            }
+    for window in pieces.iter().flat_map(|piece| piece.windows(3)) {
+        let a = window[0];
+        let b = window[1];
+        let c = window[2];
+        if corner_kind_at(a, b, c).is_some() {
+            corner_positions.insert(b);
         }
     }
 
     // Draw line segments between consecutive points, excluding corner positions
-    for window in clipped_points.windows(2) {
+    for window in pieces.iter().flat_map(|piece| piece.windows(2)) {
         let from = window[0];
         let to = window[1];
         render_segment_excluding(from, to, style, &corner_positions, animation_phase, buf);
@@ -496,18 +495,16 @@ pub(crate) fn render_path(
     // Since segments excluded these positions, corners won't conflict with their own edge's
     // segments. Using merge allows corners from different edges to combine into T-junctions
     // (e.g., two edges branching from the same point will merge ╮ + ╰ into ┤).
-    if clipped_points.len() >= 3 {
-        for window in clipped_points.windows(3) {
-            let a = window[0];
-            let b = window[1];
-            let c = window[2];
+    for window in pieces.iter().flat_map(|piece| piece.windows(3)) {
+        let a = window[0];
+        let b = window[1];
+        let c = window[2];
 
-            if let Some(corner_kind) = corner_kind_at(a, b, c) {
-                let corner_char = style.corner_char(corner_kind);
-                buf[(b.0 as u16, b.1 as u16)]
-                    .merge_symbol(&corner_char.to_string(), MergeStrategy::Fuzzy)
-                    .set_style(style.stroke_style.unwrap_or_default());
-            }
+        if let Some(corner_kind) = corner_kind_at(a, b, c) {
+            let corner_char = style.corner_char(corner_kind);
+            buf[(b.0 as u16, b.1 as u16)]
+                .merge_symbol(&corner_char.to_string(), MergeStrategy::Fuzzy)
+                .set_style(style.stroke_style.unwrap_or_default());
         }
     }
 
@@ -731,21 +728,21 @@ fn plot_braille_dot(
     *cells.entry((cx, cy)).or_insert(0) |= BRAILLE_DOTS[sub_x][sub_y];
 }
 
-/// Clips a path (in terminal coordinates) to a rectangle.
+/// Clips a path (in terminal coordinates) to a rectangle, as the pieces of it
+/// left inside.
 ///
-/// Uses Cohen-Sutherland line clipping algorithm for each segment.
+/// Uses Cohen-Sutherland line clipping algorithm for each segment. A path that
+/// leaves the rectangle and comes back splits into two pieces there: joined, the
+/// point where it left and the point where it came back would draw a line along
+/// the border that is not in the path.
 fn clip_path_to_rect(
     points: &[(i32, i32)],
     x_min: i32,
     y_min: i32,
     x_max: i32,
     y_max: i32,
-) -> Vec<(i32, i32)> {
-    if points.len() < 2 {
-        return vec![];
-    }
-
-    let mut result = Vec::new();
+) -> Vec<Vec<(i32, i32)>> {
+    let mut result: Vec<Vec<(i32, i32)>> = Vec::new();
 
     for window in points.windows(2) {
         let from = window[0];
@@ -753,11 +750,15 @@ fn clip_path_to_rect(
 
         if let Some((clipped_from, clipped_to)) = clip_segment(from, to, x_min, y_min, x_max, y_max)
         {
-            if result.is_empty() || result.last() != Some(&clipped_from) {
-                result.push(clipped_from);
+            // A segment that does not start where the last piece ended came
+            // back in after leaving, so it starts a piece of its own.
+            match result.last_mut() {
+                Some(piece) if piece.last() == Some(&clipped_from) => {}
+                _ => result.push(vec![clipped_from]),
             }
-            if result.last() != Some(&clipped_to) {
-                result.push(clipped_to);
+            let piece = result.last_mut().expect("a piece was pushed above");
+            if piece.last() != Some(&clipped_to) {
+                piece.push(clipped_to);
             }
         }
     }
@@ -1587,6 +1588,54 @@ mod tests {
                 i,
                 "mismatch at {p:?}"
             );
+        }
+    }
+
+    /// Up out of the top, across off the canvas, and back down.
+    const LEAVES_AND_RETURNS: [(i32, i32); 4] = [(2, 5), (2, -3), (8, -3), (8, 5)];
+
+    #[test]
+    fn a_path_that_leaves_and_returns_clips_into_pieces() {
+        assert_eq!(
+            clip_path_to_rect(&LEAVES_AND_RETURNS, 0, 0, 10, 10),
+            vec![vec![(2, 5), (2, 0)], vec![(8, 0), (8, 5)]]
+        );
+        // One that stays on the canvas stays whole, corners and all.
+        assert_eq!(
+            clip_path_to_rect(&[(1, 1), (1, 5), (6, 5)], 0, 0, 10, 10),
+            vec![vec![(1, 1), (1, 5), (6, 5)]]
+        );
+    }
+
+    /// Joined across the gap, the two pieces drew a line along the top row that
+    /// is not in the path, with corners where it left and came back.
+    #[test]
+    fn no_line_is_drawn_where_a_path_is_off_the_canvas() {
+        let points = LEAVES_AND_RETURNS
+            .iter()
+            .map(|&(x, y)| pos(x as f64, y as f64))
+            .collect();
+        let path = Path::new(points, HandlePosition::Top, HandlePosition::Top);
+        let canvas = Rect::new(0, 0, 10, 10);
+        let mut buf = Buffer::empty(canvas);
+        let (viewport, render_ctx) = test_context(canvas);
+
+        render_path(
+            &path,
+            &EdgeStyle::default(),
+            None,
+            &viewport,
+            &render_ctx,
+            (0, 0),
+            (0, 0),
+            None,
+            &mut buf,
+        );
+
+        assert_eq!(buf[(2, 0)].symbol(), "│");
+        assert_eq!(buf[(8, 0)].symbol(), "│");
+        for x in 3..8 {
+            assert_eq!(buf[(x, 0)].symbol(), " ", "nothing between at x = {x}");
         }
     }
 }

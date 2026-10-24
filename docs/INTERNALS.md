@@ -585,7 +585,7 @@ This prevents accidental drags from triggering position changes and makes click 
 ## Clipping
 
 - **Early exit**: skip edges whose bounding box doesn't intersect canvas
-- **Segment clipping**: `render_path()` clips each segment using Cohen-Sutherland
+- **Segment clipping**: `render_path()` clips each segment using Cohen-Sutherland, into the pieces left on the canvas. A path that leaves and comes back is two pieces, drawn apart: joined, the point where it left and the point where it came back would draw a line along the border that is not in the path
 - **Braille strokes**: clipped per dot instead, bypassing the polyline clipper
 
 ## Terminal vs React Flow
