@@ -210,6 +210,9 @@ pub struct FitViewOptions {
     pub max_zoom: Option<f64>,
     /// Specific node IDs to fit (if empty, fits all).
     pub nodes: Vec<String>,
+    /// Extra area to keep in view, in world space, unioned with the nodes'
+    /// bounds (default: None).
+    pub bounds: Option<Rect>,
 }
 
 impl FitViewOptions {
@@ -247,6 +250,15 @@ impl FitViewOptions {
     /// Sets specific nodes to fit.
     pub fn with_nodes(mut self, nodes: Vec<String>) -> Self {
         self.nodes = nodes;
+        self
+    }
+
+    /// Sets an extra area to keep in view.
+    ///
+    /// For what is drawn past the nodes, such as edges routed around them or
+    /// labels beside them, which fitting the nodes alone would cut off.
+    pub fn with_bounds(mut self, bounds: Rect) -> Self {
+        self.bounds = Some(bounds);
         self
     }
 }

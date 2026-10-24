@@ -103,11 +103,7 @@ impl<N: NodeContent, E: EdgeContent> Flow<N, E> {
     /// This is the internal implementation used by `apply_pending_fit_view()`.
     /// Returns `true` if the viewport was adjusted.
     pub(crate) fn fit_view_with_options(&mut self, options: FitViewOptions) -> bool {
-        if self.nodes.is_empty() {
-            return false;
-        }
-
-        // Filter nodes based on options
+        // Filter nodes based on options, then add the extra bounds
         let bounds = self
             .nodes
             .iter()
@@ -123,6 +119,7 @@ impl<N: NodeContent, E: EdgeContent> Flow<N, E> {
                 true
             })
             .map(|n| n.bounds())
+            .chain(options.bounds)
             .reduce(|a, b| a.union(&b));
 
         if let Some(bounds) = bounds {
@@ -148,7 +145,8 @@ impl<N: NodeContent, E: EdgeContent> Flow<N, E> {
     /// until the size stabilizes.
     ///
     /// This replaces the render-then-fit pattern — call this before your event loop
-    /// instead of rendering once and calling `fit_view_default()`.
+    /// instead of rendering once for the canvas size and fitting by hand with
+    /// [`Viewport::fit_bounds`](crate::Viewport::fit_bounds).
     ///
     /// # Example
     ///
@@ -323,7 +321,7 @@ impl<N: NodeContent, E: EdgeContent> Flow<N, E> {
 #[cfg(test)]
 mod tests {
     use crate::Flow;
-    use crate::types::{Node, Position};
+    use crate::types::{FitViewOptions, Node, Position};
     use crate::ui::TextContent;
     use ratatui::layout::Rect;
 
@@ -496,5 +494,39 @@ mod tests {
         let flow: Flow = Flow::new();
         // Zero-sized canvas: nothing is in bounds, guarded writes are no-ops
         assert!(!flow.is_in_bounds(0, 0));
+    }
+
+    /// Whether every cell a world rect renders to sits on the canvas.
+    fn on_canvas(flow: &Flow, rect: crate::Rect) -> bool {
+        let r = flow.viewport.world_to_canvas_rect(rect);
+        let size = flow.render_context.canvas_size();
+        r.position.x.floor() >= 0.0
+            && r.position.y.floor() >= 0.0
+            && r.right().floor() <= size.width
+            && r.bottom().floor() <= size.height
+    }
+
+    #[test]
+    fn fit_keeps_the_extra_bounds_in_view() {
+        // Drawn far left of every node, so fitting the nodes alone cuts it off.
+        let extra = crate::Rect::from_coords(-100.0, 0.0, 10.0, 5.0);
+        let options = FitViewOptions::default().with_min_zoom(0.1);
+        let mut flow = make_flow();
+        flow.fit_view_with_options(options.clone());
+        assert!(!on_canvas(&flow, extra));
+
+        flow.fit_view_with_options(options.with_bounds(extra));
+        assert!(on_canvas(&flow, extra));
+        let b = flow.internal_node("b").unwrap().bounds();
+        assert!(on_canvas(&flow, b), "the nodes stay in view too");
+    }
+
+    #[test]
+    fn fit_with_bounds_needs_no_nodes() {
+        let area = crate::Rect::from_coords(0.0, 0.0, 40.0, 12.0);
+        let mut flow: Flow = Flow::new();
+        flow.render_context.canvas_area = Rect::new(0, 0, 80, 24);
+        assert!(flow.fit_view_with_options(FitViewOptions::default().with_bounds(area)));
+        assert!(on_canvas(&flow, area));
     }
 }
