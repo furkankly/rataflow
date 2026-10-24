@@ -530,8 +530,36 @@ mod tests {
             .with_min_zoom(0.1)
             .with_bounds(extra);
         flow.apply_controls_action(crate::ControlsAction::FitView);
-        flow.apply_pending_fit_view();
         assert!(on_canvas(&flow, extra));
+    }
+
+    #[test]
+    fn the_fit_control_reports_the_fitted_viewport() {
+        use crate::{ControlsAction, EventResponse, FlowEvent};
+
+        let mut flow = make_flow();
+        let before = flow.viewport;
+        let response = flow.apply_controls_action(ControlsAction::FitView);
+        assert_ne!(flow.viewport, before, "the fit moved the view");
+        assert_eq!(
+            response,
+            EventResponse::Event(vec![FlowEvent::ViewportChanged {
+                x: flow.viewport.x,
+                y: flow.viewport.y,
+                zoom: flow.viewport.zoom,
+            }])
+        );
+    }
+
+    #[test]
+    fn the_fit_control_waits_for_a_canvas() {
+        use crate::{ControlsAction, EventResponse};
+
+        let mut flow = make_flow();
+        flow.render_context.canvas_area = Rect::default();
+        let response = flow.apply_controls_action(ControlsAction::FitView);
+        assert_eq!(response, EventResponse::Handled);
+        assert!(flow.pending_fit.is_some(), "fits on the first render");
     }
 
     #[test]

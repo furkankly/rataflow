@@ -588,8 +588,16 @@ impl<N: NodeContent, E: EdgeContent> Flow<N, E> {
                 self.viewport_changed_response()
             }
             ControlsAction::FitView => {
-                self.request_fit_view();
-                self.viewport_changed_response()
+                // A control is used on a canvas already drawn, so the fit runs now
+                // and the event carries the viewport it fitted. Deferred, the event
+                // would carry the viewport before the fit. With no canvas drawn yet,
+                // it waits for the first render, like `request_fit_view`.
+                if self.fit_view_with_options(self.fit_view_options.clone()) {
+                    self.viewport_changed_response()
+                } else {
+                    self.request_fit_view();
+                    EventResponse::Handled
+                }
             }
             ControlsAction::ToggleLock => {
                 self.toggle_lock();
