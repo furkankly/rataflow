@@ -35,6 +35,7 @@
 //! | [`Flow::with_deselect_on_pane_click`] | Set whether clicking empty space clears selection |
 //! | [`Flow::with_selection_on_drag`] | Set whether left-drag draws a selection box |
 //! | [`Flow::with_selection_reveal`] | Set the viewport response when keyboard nav changes the selection |
+//! | [`Flow::with_fit_view_options`] | Set the options for fit view and the controls' fit view |
 //! | [`Flow::with_auto_pan_on_node_drag`] | Set whether auto-pan is active during node drag |
 //! | [`Flow::with_auto_pan_on_connect`] | Set whether auto-pan is active during connection drag |
 //! | [`Flow::with_auto_pan_speed`] | Set the auto-pan speed |
@@ -402,6 +403,9 @@ pub struct Flow<N: NodeContent = TextContent, E: EdgeContent = StepEdge> {
     /// What the viewport does when keyboard navigation changes the selection
     /// (default: [`SelectionReveal::EnsureVisible`]). See [`SelectionReveal`].
     pub selection_reveal: SelectionReveal,
+    /// Options for [`request_fit_view`](Self::request_fit_view) and the
+    /// controls' fit view (default: [`FitViewOptions::default`]).
+    pub fit_view_options: FitViewOptions,
     /// Last known mouse position in canvas space, updated during drag events.
     /// Used by [`tick_auto_pan`](Self::tick_auto_pan) to compute edge proximity.
     pub(crate) last_mouse_canvas_pos: Option<Position>,
@@ -463,6 +467,7 @@ impl<N: NodeContent, E: EdgeContent> std::fmt::Debug for Flow<N, E> {
             .field("auto_pan_on_node_drag", &self.auto_pan_on_node_drag)
             .field("auto_pan_on_connect", &self.auto_pan_on_connect)
             .field("auto_pan_speed", &self.auto_pan_speed)
+            .field("fit_view_options", &self.fit_view_options)
             .field("theme", &self.theme)
             .field(
                 "connection_validator",
@@ -517,6 +522,7 @@ impl<N: NodeContent, E: EdgeContent> Flow<N, E> {
             auto_pan_on_connect: true,
             auto_pan_speed: DEFAULT_AUTO_PAN_SPEED,
             selection_reveal: SelectionReveal::default(),
+            fit_view_options: FitViewOptions::default(),
             last_mouse_canvas_pos: None,
             theme: Theme::default(),
             elevate_nodes_on_select: true,
@@ -715,6 +721,16 @@ impl<N: NodeContent, E: EdgeContent> Flow<N, E> {
     /// node in one move. Mouse-click and programmatic selection are unaffected.
     pub fn with_selection_reveal(mut self, reveal: SelectionReveal) -> Self {
         self.selection_reveal = reveal;
+        self
+    }
+
+    /// Sets the options for [`request_fit_view`](Self::request_fit_view) and the
+    /// controls' fit view.
+    ///
+    /// [`request_fit_view_with_options`](Self::request_fit_view_with_options)
+    /// fits once with its own options and leaves these as they are.
+    pub fn with_fit_view_options(mut self, options: FitViewOptions) -> Self {
+        self.fit_view_options = options;
         self
     }
 

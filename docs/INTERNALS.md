@@ -294,6 +294,8 @@ loop {
 }
 ```
 
+The fit uses `fit_view_options`, as does the controls' fit view, so padding or extra bounds set there apply to every fit; `request_fit_view_with_options()` fits once with its own options and leaves them as they are.
+
 `center_on_selected()` still needs canvas size from a prior render.
 
 ### Configuration Defaults

@@ -115,7 +115,7 @@ pub enum ControlsAction {
     ZoomOut,
     /// Reset zoom to 1.0
     ResetZoom,
-    /// Fit all nodes in view
+    /// Fit the view, with [`Flow::fit_view_options`](crate::Flow::fit_view_options)
     FitView,
     /// Toggle interactivity lock
     ToggleLock,

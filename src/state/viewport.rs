@@ -137,7 +137,7 @@ impl<N: NodeContent, E: EdgeContent> Flow<N, E> {
         }
     }
 
-    /// Requests a deferred fit-view with default options.
+    /// Requests a deferred fit-view with [`fit_view_options`](Self::fit_view_options).
     ///
     /// The fit is applied during the next render,
     /// after the canvas size is known. If the canvas size changes between frames
@@ -167,11 +167,12 @@ impl<N: NodeContent, E: EdgeContent> Flow<N, E> {
     /// # }
     /// ```
     pub fn request_fit_view(&mut self) {
-        self.pending_fit = Some(FitViewOptions::default());
+        self.pending_fit = Some(self.fit_view_options.clone());
         self.pending_fit_canvas = None;
     }
 
-    /// Requests a deferred fit-view with the given options.
+    /// Requests a deferred fit-view with the given options, once:
+    /// [`fit_view_options`](Self::fit_view_options) stays as it is.
     ///
     /// See [`request_fit_view`](Self::request_fit_view) for details.
     pub fn request_fit_view_with_options(&mut self, options: FitViewOptions) {
@@ -519,6 +520,18 @@ mod tests {
         assert!(on_canvas(&flow, extra));
         let b = flow.internal_node("b").unwrap().bounds();
         assert!(on_canvas(&flow, b), "the nodes stay in view too");
+    }
+
+    #[test]
+    fn the_fit_control_fits_with_the_flow_options() {
+        let extra = crate::Rect::from_coords(-100.0, 0.0, 10.0, 5.0);
+        let mut flow = make_flow();
+        flow.fit_view_options = FitViewOptions::default()
+            .with_min_zoom(0.1)
+            .with_bounds(extra);
+        flow.apply_controls_action(crate::ControlsAction::FitView);
+        flow.apply_pending_fit_view();
+        assert!(on_canvas(&flow, extra));
     }
 
     #[test]
