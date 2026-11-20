@@ -1,6 +1,7 @@
 use rataflow::{
     Edge, EdgeContent, EdgeMarker, EdgePathContext, EdgeRenderContext, EdgeStyle, Flow,
-    HandlePosition, Node, Path, Position, TextContent, compute_step_path, compute_straight_path,
+    HandlePosition, Node, Path, Position, StepEdge, StraightEdge, TextContent,
+    compute_straight_path,
 };
 use ratatui::{
     buffer::Buffer,
@@ -150,22 +151,12 @@ impl EdgeContent for MyEdge {
     fn compute_path(&self, ctx: &EdgePathContext) -> Path {
         match self {
             MyEdge::Styled { .. } | MyEdge::Braille { .. } => {
-                compute_straight_path(ctx.from, ctx.to, ctx.source_position, ctx.target_position)
+                StraightEdge::default().compute_path(ctx)
             }
-            MyEdge::Decorated { .. } => compute_step_path(
-                ctx.from,
-                ctx.to,
-                ctx.source_position,
-                ctx.target_position,
-                3.0,
-            ),
-            MyEdge::Labeled { stem_length, .. } => compute_step_path(
-                ctx.from,
-                ctx.to,
-                ctx.source_position,
-                ctx.target_position,
-                *stem_length,
-            ),
+            MyEdge::Decorated { .. } => StepEdge::default().with_stem_length(3.0).compute_path(ctx),
+            MyEdge::Labeled { stem_length, .. } => StepEdge::default()
+                .with_stem_length(*stem_length)
+                .compute_path(ctx),
             MyEdge::CustomPath {
                 amplitude, steps, ..
             } => compute_zigzag_path(

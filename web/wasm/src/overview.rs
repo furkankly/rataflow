@@ -14,10 +14,10 @@ use ratatui::widgets::{Block, BorderType, Paragraph, Sparkline, Widget};
 use ratatui::Frame;
 
 use rataflow::{
-    compute_step_path, compute_straight_path, Background, BackgroundStyle, BackgroundVariant,
-    Controls, Edge, EdgeContent, EdgeMarker, EdgePathContext, EdgeRenderContext, EdgeStyle,
-    EventResponse, Flow, FlowEvent, FlowOps, Handle, HandlePosition, HandleStyle, MiniMap, Node,
-    NodeContent, NodeExtent, NodeRenderContext, Path, TextContent,
+    Background, BackgroundStyle, BackgroundVariant, Controls, Edge, EdgeContent, EdgeMarker,
+    EdgePathContext, EdgeRenderContext, EdgeStyle, EventResponse, Flow, FlowEvent, FlowOps, Handle,
+    HandlePosition, HandleStyle, MiniMap, Node, NodeContent, NodeExtent, NodeRenderContext, Path,
+    StepEdge, StraightEdge, TextContent,
 };
 
 use crate::demo::{Demo, DemoApp};
@@ -260,16 +260,10 @@ impl Default for OverviewEdge {
 impl EdgeContent for OverviewEdge {
     fn compute_path(&self, ctx: &EdgePathContext) -> Path {
         match self {
-            OverviewEdge::Step { .. } => compute_step_path(
-                ctx.from,
-                ctx.to,
-                ctx.source_position,
-                ctx.target_position,
-                3.0,
-            ),
-            OverviewEdge::Straight { .. } => {
-                compute_straight_path(ctx.from, ctx.to, ctx.source_position, ctx.target_position)
+            OverviewEdge::Step { .. } => {
+                StepEdge::default().with_stem_length(3.0).compute_path(ctx)
             }
+            OverviewEdge::Straight { .. } => StraightEdge::default().compute_path(ctx),
         }
     }
 

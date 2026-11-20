@@ -19,7 +19,7 @@ use rataflow::{
     Background, BackgroundStyle, BackgroundVariant, Controls, Edge, EdgeContent, EdgeMarker,
     EdgePathContext, EdgeRenderContext, EdgeStyle, EventResponse, Flow, FlowEvent, Handle,
     HandlePosition, HandleStyle, MiniMap, Node, NodeContent, NodeExtent, NodeRenderContext, Path,
-    TextContent, compute_step_path, compute_straight_path,
+    StepEdge, StraightEdge, TextContent,
 };
 use rataflow_examples::autopilot::{Autopilot, Key, Step, typed};
 use rataflow_examples::{ExampleMeta, render_shell};
@@ -503,16 +503,8 @@ impl Default for MixedEdge {
 impl EdgeContent for MixedEdge {
     fn compute_path(&self, ctx: &EdgePathContext) -> Path {
         match self {
-            MixedEdge::Step { .. } => compute_step_path(
-                ctx.from,
-                ctx.to,
-                ctx.source_position,
-                ctx.target_position,
-                3.0,
-            ),
-            MixedEdge::Straight { .. } => {
-                compute_straight_path(ctx.from, ctx.to, ctx.source_position, ctx.target_position)
-            }
+            MixedEdge::Step { .. } => StepEdge::default().with_stem_length(3.0).compute_path(ctx),
+            MixedEdge::Straight { .. } => StraightEdge::default().compute_path(ctx),
         }
     }
 
