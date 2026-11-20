@@ -1,7 +1,8 @@
 //! Edge routing showcase for all handle position combinations.
 //!
 //! Displays a 4x4 grid for each edge type (Step and Straight),
-//! covering all 16 source->target handle position pairings.
+//! covering all 16 source->target handle position pairings, and a
+//! third for Step edges that loop back to their own node.
 //!
 //! - Arrow keys: navigate between nodes
 //! - h/j/k/l: pan viewport

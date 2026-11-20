@@ -132,7 +132,9 @@ pub fn custom_nodes() -> ExampleMeta<'static> {
 pub fn edge_routing() -> ExampleMeta<'static> {
     meta(
         "Edge Routing",
-        Some("All 16 handle position combos.\nTop: Step edges, Bottom: Straight."),
+        Some(
+            "All 16 handle position combos.\nTop: Step edges, Middle: Straight,\nBottom: Self-loops.",
+        ),
         vec![],
     )
 }

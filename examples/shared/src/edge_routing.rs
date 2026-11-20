@@ -4,7 +4,7 @@ use ratatui::text::Text;
 
 use rataflow::{
     Edge, EdgeContent, EdgePathContext, EdgeRenderContext, EdgeStyle, Flow, Handle, HandlePosition,
-    Node, Path, StepEdge, StraightEdge, TextContent, compute_step_path, compute_straight_path,
+    Node, Path, StepEdge, StraightEdge, TextContent,
 };
 
 #[derive(Clone, Debug)]
@@ -37,17 +37,10 @@ impl RoutingEdge {
 
 impl EdgeContent for RoutingEdge {
     fn compute_path(&self, ctx: &EdgePathContext) -> Path {
+        // The builtins' own paths, so each section shows what the builtin produces.
         match self {
-            RoutingEdge::Step(e) => compute_step_path(
-                ctx.from,
-                ctx.to,
-                ctx.source_position,
-                ctx.target_position,
-                e.stem_length,
-            ),
-            RoutingEdge::Straight(_) => {
-                compute_straight_path(ctx.from, ctx.to, ctx.source_position, ctx.target_position)
-            }
+            RoutingEdge::Step(e) => e.compute_path(ctx),
+            RoutingEdge::Straight(e) => e.compute_path(ctx),
         }
     }
 
@@ -106,10 +99,12 @@ fn abbr(p: HandlePosition) -> &'static str {
     }
 }
 
-/// All 16 source→target handle position combinations for both Step and Straight edges.
+/// All 16 source→target handle position combinations for both Step and Straight edges,
+/// and again for Step edges that loop back to their own node.
 ///
 /// Top section: Step edges (orthogonal routing).
-/// Bottom section: Straight edges (direct line).
+/// Middle section: Straight edges (direct line).
+/// Bottom section: Self-loops (Step edges from a node to itself).
 /// Each section is a 4×4 grid — rows vary source handle, columns vary target handle.
 pub fn create_flow() -> Flow<TextContent, RoutingEdge> {
     let mut nodes = Vec::new();
@@ -161,7 +156,62 @@ pub fn create_flow() -> Flow<TextContent, RoutingEdge> {
         RoutingEdge::straight,
     );
 
+    // Section 3: Self-loops
+    let loops_y_offset = straight_y_offset + 4.0 * grid.cell_h + section_gap;
+    let header = Node::new(
+        "header_loops",
+        (0.0, loops_y_offset - 4.0),
+        (14.0, 3.0),
+        TextContent::new("Self-Loops"),
+    );
+    nodes.push(header);
+
+    add_loop_section(&mut nodes, &mut edges, loops_y_offset, &grid);
+
     Flow::with_graph(nodes, edges).expect("valid graph")
+}
+
+/// One node per combination, with both of its handles on it.
+///
+/// The node is larger than the others so that two handles fit on one side: on
+/// the diagonal, where source and target share a side, they sit either side of
+/// its middle.
+fn add_loop_section(
+    nodes: &mut Vec<Node<TextContent>>,
+    edges: &mut Vec<Edge<RoutingEdge>>,
+    y_offset: f64,
+    grid: &SectionGrid,
+) {
+    // Shorter rows than the other sections: a cell holds one node, not two.
+    let cell_h = 10.0;
+
+    for (row, &src_pos) in POSITIONS.iter().enumerate() {
+        for (col, &tgt_pos) in POSITIONS.iter().enumerate() {
+            let x = col as f64 * grid.cell_w + 4.0;
+            let y = y_offset + row as f64 * cell_h;
+
+            let label = format!("{}→{}", abbr(src_pos), abbr(tgt_pos));
+            let node_id = format!("loop_{}", label);
+            let edge_id = format!("loop_e_{}", label);
+
+            let (src_offset, tgt_offset) = if src_pos == tgt_pos {
+                (0.3, 0.7)
+            } else {
+                (0.5, 0.5)
+            };
+
+            let node = Node::new(&node_id, (x, y), (11.0, 5.0), TextContent::new(label))
+                .with_handles(vec![
+                    Handle::source(src_pos).with_offset(src_offset),
+                    Handle::target(tgt_pos).with_offset(tgt_offset),
+                ]);
+
+            let edge = Edge::new(&edge_id, &node_id, &node_id).with_content(RoutingEdge::step());
+
+            nodes.push(node);
+            edges.push(edge);
+        }
+    }
 }
 
 fn add_section(
