@@ -157,20 +157,11 @@ impl<N: NodeContent, E: EdgeContent> Flow<N, E> {
     /// Returns an error if:
     /// - An edge with the same ID already exists
     /// - The source or target node doesn't exist
-    /// - The source and target are the same node (self-referential)
     pub fn add_edge(&mut self, edge: Edge<E>) -> Result<(), Error> {
         // Check for duplicate ID (O(1) with HashMap)
         if self.edge_lookup.contains_key(&edge.id) {
             return Err(Error::DuplicateEdgeId {
                 edge_id: edge.id.clone(),
-            });
-        }
-
-        // Check for self-referential edge
-        if edge.source == edge.target {
-            return Err(Error::SelfReferentialEdge {
-                edge_id: edge.id.clone(),
-                node_id: edge.source.clone(),
             });
         }
 
@@ -414,19 +405,13 @@ impl<N: NodeContent, E: EdgeContent> Flow<N, E> {
 
     /// Replaces all edges.
     ///
-    /// Validates the new edge set (duplicate IDs, node refs, self-loops).
+    /// Validates the new edge set (duplicate IDs, node refs).
     pub fn set_edges(&mut self, edges: Vec<Edge<E>>) -> Result<(), Error> {
         let mut edge_ids = std::collections::HashSet::with_capacity(edges.len());
         for edge in &edges {
             if !edge_ids.insert(edge.id.as_str()) {
                 return Err(Error::DuplicateEdgeId {
                     edge_id: edge.id.clone(),
-                });
-            }
-            if edge.source == edge.target {
-                return Err(Error::SelfReferentialEdge {
-                    edge_id: edge.id.clone(),
-                    node_id: edge.source.clone(),
                 });
             }
             if !self.node_lookup.contains_key(&edge.source) {

@@ -102,6 +102,8 @@ Three-layer model checked in order during interactive edge creation:
 | 2. Mode | Are these handle types compatible? | `ConnectionMode::Strict` / `Loose` |
 | 3. Validator | Custom business logic | `set_connection_validator(\|conn\| bool)` |
 
+No layer compares the two nodes, so a node may connect to itself. An app that wants no self-loops says so in the validator (`|conn| conn.source != conn.target`).
+
 Connections are **normalized** based on drag start handle type — if you start from a target handle, source/target are swapped. This affects edge direction and marker placement.
 
 **Edge IDs are deterministic:** `Connection::edge_id()` generates IDs from endpoints (`{source}:{source_handle}<>{target}:{target_handle}`). Same endpoints always produce the same ID, eliminating collision risk. `connection_exists()` provides endpoint-based duplicate detection (checked during drag for visual feedback, and as a safety net in `add_edge_from_connection`).

@@ -297,7 +297,9 @@ mod sugiyama {
                 .filter_map(|e| {
                     let source = *id_to_idx.get(e.source.as_str())?;
                     let target = *id_to_idx.get(e.target.as_str())?;
-                    Some((source as u32, target as u32))
+                    // A self-loop ranks nothing, and the engine takes one for a
+                    // cycle it failed to remove.
+                    (source != target).then_some((source as u32, target as u32))
                 })
                 .collect();
 
@@ -1158,6 +1160,21 @@ mod tests {
                 a.y < c.y,
                 "Root should be above children in vertical layout"
             );
+        }
+
+        #[test]
+        fn a_self_loop_does_not_change_the_layout() {
+            let plain = Flow::from_edges(&[("A", "B"), ("B", "C")], Sugiyama::vertical()).unwrap();
+            let looped =
+                Flow::from_edges(&[("A", "B"), ("B", "B"), ("B", "C")], Sugiyama::vertical())
+                    .unwrap();
+
+            for id in ["A", "B", "C"] {
+                assert_eq!(
+                    looped.node(id).unwrap().position,
+                    plain.node(id).unwrap().position
+                );
+            }
         }
 
         #[test]

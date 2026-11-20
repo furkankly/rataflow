@@ -47,15 +47,6 @@ pub enum Error {
         edge_id: String,
     },
 
-    /// Self-referential edge (source equals target).
-    #[error("edge `{edge_id}` has same source and target `{node_id}`")]
-    SelfReferentialEdge {
-        /// The ID of the self-referential edge.
-        edge_id: String,
-        /// The node ID that is both source and target.
-        node_id: String,
-    },
-
     /// Node not found.
     #[error("node `{node_id}` not found")]
     NodeNotFound {

@@ -63,6 +63,6 @@ pub enum ConnectionMode {
     /// Only source handles can connect to target handles (default).
     #[default]
     Strict,
-    /// Any handle type combination except self-loops.
+    /// Any handle type combination, except a handle to itself.
     Loose,
 }

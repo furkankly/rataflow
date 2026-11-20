@@ -90,7 +90,7 @@ Two rules govern field visibility:
 
 ## Error Handling
 
-- **Developer boundaries** return `Result<_, FlowError>` — `Flow::with_graph()`, `add_node()`, `add_edge()` validate graph integrity (duplicate IDs, invalid refs, self-loops).
+- **Developer boundaries** return `Result<_, FlowError>` — `Flow::with_graph()`, `add_node()`, `add_edge()` validate graph integrity (duplicate IDs, invalid refs).
 - **User operations** are infallible or no-op — `select_next_node()`, `pan()`, `remove_selected_nodes()` silently do nothing if there's nothing to act on.
 - **Render-time** is defensive — orphan edges (referencing removed nodes) are skipped silently, never panic.
 

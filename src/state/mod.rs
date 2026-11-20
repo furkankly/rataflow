@@ -62,7 +62,7 @@
 //! | Method | Description |
 //! |--------|-------------|
 //! | [`Flow::add_node`] | Add a node (validates ID and parent refs) |
-//! | [`Flow::add_edge`] | Add an edge (validates refs, prevents self-loops) |
+//! | [`Flow::add_edge`] | Add an edge (validates refs) |
 //! | [`Flow::add_edge_from_connection`] | Add edge from a completed connection |
 //! | [`Flow::remove_node`] | Remove a node and its connected edges |
 //! | [`Flow::remove_edge`] | Remove an edge by ID |
@@ -94,7 +94,7 @@
 //! | [`Flow::edges_content_mut`] | Mutable access to every edge's content, with its ID |
 //! | [`Flow::reconnect_edge`] | Reconnect an existing edge to new endpoints |
 //! | [`Flow::set_nodes`] | Replace all nodes (validates IDs, parent refs, handles) |
-//! | [`Flow::set_edges`] | Replace all edges (validates IDs, node refs, self-loops) |
+//! | [`Flow::set_edges`] | Replace all edges (validates IDs, node refs) |
 //! | [`Flow::retain_nodes`] | Keep only nodes matching a predicate (drops their edges) |
 //! | [`Flow::retain_edges`] | Keep only edges matching a predicate |
 //! | [`Flow::set_node_parent`] | Set or clear a node's parent |
@@ -848,7 +848,6 @@ impl<N: NodeContent, E: EdgeContent> Flow<N, E> {
     /// - No duplicate node IDs
     /// - No duplicate edge IDs
     /// - All edges reference existing nodes
-    /// - No self-referential edges
     /// - All parent references point to existing nodes
     fn validate_graph(nodes: &[InternalNode<N>], edges: &[Edge<E>]) -> Result<(), Error> {
         // Check for duplicate node IDs
@@ -871,14 +870,8 @@ impl<N: NodeContent, E: EdgeContent> Flow<N, E> {
             }
         }
 
-        // Validate edges reference existing nodes and aren't self-referential
+        // Validate edges reference existing nodes
         for edge in edges {
-            if edge.source == edge.target {
-                return Err(Error::SelfReferentialEdge {
-                    edge_id: edge.id.clone(),
-                    node_id: edge.source.clone(),
-                });
-            }
             if !node_ids.contains(edge.source.as_str()) {
                 return Err(Error::InvalidEdgeReference {
                     edge_id: edge.id.clone(),
@@ -1047,7 +1040,7 @@ impl<N: NodeContent, E: EdgeContent> Flow<N, E> {
     /// Restores a flow from a snapshot.
     ///
     /// Creates a new [`Flow`] from a [`FlowSnapshot`],
-    /// validating graph integrity (duplicate IDs, invalid refs, self-loops).
+    /// validating graph integrity (duplicate IDs, invalid refs).
     pub fn from_snapshot(snapshot: FlowSnapshot<N, E>) -> Result<Self, Error> {
         let mut state = Self::with_graph(snapshot.nodes, snapshot.edges)?;
         state.viewport = snapshot.viewport;

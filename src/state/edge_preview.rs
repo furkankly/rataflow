@@ -12,9 +12,12 @@ use crate::types::{
 /// Returns compatible target handles from the given bounds.
 ///
 /// Filters by connection mode (strict searches opposite type only, loose searches
-/// both) and connectability flags (`connectable` and `connectable_end`).
+/// both) and connectability flags (`connectable` and `connectable_end`). The handle
+/// the connection starts from is never its own target: strict mode rules it out by
+/// type, loose mode needs `from` to tell it apart from its neighbours on the node.
 fn compatible_targets<'a>(
     bounds: &'a HandleBounds,
+    from: Option<&'a ComputedHandle>,
     from_handle_type: HandleType,
     connection_mode: ConnectionMode,
 ) -> impl Iterator<Item = &'a ComputedHandle> + 'a {
@@ -32,6 +35,7 @@ fn compatible_targets<'a>(
                 .filter(move |_| loose || opposite == HandleType::Target),
         )
         .filter(|h| h.connectable && h.connectable_end && !h.hidden)
+        .filter(move |h| !from.is_some_and(|from| std::ptr::eq(*h, from)))
 }
 
 /// State for the edge preview.
@@ -137,22 +141,31 @@ impl<N: NodeContent, E: EdgeContent> Flow<N, E> {
     ///
     /// Pass `handle_id: None` to target the first compatible handle.
     ///
-    /// Returns `false` if no edge preview is active, the target is the source node,
-    /// the node or handle doesn't exist, or the handle isn't compatible.
+    /// Returns `false` if no edge preview is active, the node or handle doesn't
+    /// exist, or the handle isn't compatible.
     pub fn preview_to_handle(&mut self, to_node_id: &str, to_handle_id: Option<&str>) -> bool {
         let Some(mut ep) = self.edge_preview.take() else {
             return false;
         };
 
-        let node = self.validated_preview_target(to_node_id, &ep.from_node_id);
+        let node = self.validated_preview_target(to_node_id);
+        let from = self.preview_source_handle(
+            &ep.from_node_id,
+            ep.from_handle_id.as_deref(),
+            ep.from_handle_type,
+        );
 
         let handle = node.and_then(|n| {
-            compatible_targets(&n.handle_bounds, ep.from_handle_type, self.connection_mode).find(
-                |h| match to_handle_id {
-                    Some(id) => h.id.as_deref() == Some(id),
-                    None => true,
-                },
+            compatible_targets(
+                &n.handle_bounds,
+                from,
+                ep.from_handle_type,
+                self.connection_mode,
             )
+            .find(|h| match to_handle_id {
+                Some(id) => h.id.as_deref() == Some(id),
+                None => true,
+            })
         });
 
         let Some(handle) = handle else {
@@ -193,26 +206,27 @@ impl<N: NodeContent, E: EdgeContent> Flow<N, E> {
         let from_handle_id = ep.from_handle_id.clone();
         let from_handle_type = ep.from_handle_type;
 
-        let from_pos = self.internal_node(&from_node_id).and_then(|n| {
-            n.handle_bounds
-                .find(from_handle_id.as_deref(), from_handle_type)
-                .map(|h| h.absolute_position)
-        });
+        let from =
+            self.preview_source_handle(&from_node_id, from_handle_id.as_deref(), from_handle_type);
+        let from_pos = from.map(|h| h.absolute_position);
 
-        let best =
-            self.validated_preview_target(to_node_id, &from_node_id)
-                .and_then(|n| {
-                    compatible_targets(&n.handle_bounds, from_handle_type, self.connection_mode)
-                        .min_by(|a, b| {
-                            let da = from_pos
-                                .map(|p| a.absolute_position.distance_to(&p))
-                                .unwrap_or(0.0);
-                            let db = from_pos
-                                .map(|p| b.absolute_position.distance_to(&p))
-                                .unwrap_or(0.0);
-                            da.partial_cmp(&db).unwrap_or(std::cmp::Ordering::Equal)
-                        })
-                });
+        let best = self.validated_preview_target(to_node_id).and_then(|n| {
+            compatible_targets(
+                &n.handle_bounds,
+                from,
+                from_handle_type,
+                self.connection_mode,
+            )
+            .min_by(|a, b| {
+                let da = from_pos
+                    .map(|p| a.absolute_position.distance_to(&p))
+                    .unwrap_or(0.0);
+                let db = from_pos
+                    .map(|p| b.absolute_position.distance_to(&p))
+                    .unwrap_or(0.0);
+                da.partial_cmp(&db).unwrap_or(std::cmp::Ordering::Equal)
+            })
+        });
 
         let Some(best) = best else {
             return false;
@@ -237,18 +251,26 @@ impl<N: NodeContent, E: EdgeContent> Flow<N, E> {
         let Some(to_node_id) = ep.to_node_id.clone() else {
             return false;
         };
-        let from_node_id = ep.from_node_id.clone();
         let from_handle_type = ep.from_handle_type;
         let current_handle_id = ep.to_handle_id.clone();
+        let from = self.preview_source_handle(
+            &ep.from_node_id,
+            ep.from_handle_id.as_deref(),
+            from_handle_type,
+        );
 
-        let Some(node) = self.validated_preview_target(&to_node_id, &from_node_id) else {
+        let Some(node) = self.validated_preview_target(&to_node_id) else {
             return false;
         };
 
-        let compatible: Vec<_> =
-            compatible_targets(&node.handle_bounds, from_handle_type, self.connection_mode)
-                .map(|h| h.id.clone())
-                .collect();
+        let compatible: Vec<_> = compatible_targets(
+            &node.handle_bounds,
+            from,
+            from_handle_type,
+            self.connection_mode,
+        )
+        .map(|h| h.id.clone())
+        .collect();
 
         if compatible.len() <= 1 {
             return false;
@@ -414,7 +436,12 @@ impl<N: NodeContent, E: EdgeContent> Flow<N, E> {
         };
 
         let resolved = self
-            .find_connectable_handle_by_position(world_pos, &ep.from_node_id, ep.from_handle_type)
+            .find_connectable_handle_by_position(
+                world_pos,
+                &ep.from_node_id,
+                ep.from_handle_id.as_deref(),
+                ep.from_handle_type,
+            )
             .map(|h| (h.node_id.clone(), h.id.clone()));
 
         ep.to_world = Some(world_pos);
@@ -465,17 +492,22 @@ impl<N: NodeContent, E: EdgeContent> Flow<N, E> {
             ))
     }
 
+    /// Resolves the handle an edge preview starts from.
+    fn preview_source_handle(
+        &self,
+        from_node_id: &str,
+        from_handle_id: Option<&str>,
+        from_handle_type: HandleType,
+    ) -> Option<&ComputedHandle> {
+        self.internal_node(from_node_id)?
+            .handle_bounds
+            .find(from_handle_id, from_handle_type)
+    }
+
     /// Validates a target node for edge preview compatibility.
     ///
-    /// Returns the node if it exists, is visible, connectable, and not the source node.
-    fn validated_preview_target<'a>(
-        &'a self,
-        to_node_id: &str,
-        from_node_id: &str,
-    ) -> Option<&'a crate::types::InternalNode<N>> {
-        if to_node_id == from_node_id {
-            return None;
-        }
+    /// Returns the node if it exists, is visible, and connectable.
+    fn validated_preview_target(&self, to_node_id: &str) -> Option<&crate::types::InternalNode<N>> {
         let node = self.internal_node(to_node_id)?;
         if node.node.hidden || !node.node.connectable {
             return None;
@@ -485,24 +517,29 @@ impl<N: NodeContent, E: EdgeContent> Flow<N, E> {
 
     /// Finds the closest connectable handle within `connection_radius` of a world position.
     ///
-    /// Scans all nodes, respecting connection mode (strict/loose), connectability flags,
-    /// and self-loop prevention.
+    /// Scans all nodes, respecting connection mode (strict/loose) and connectability
+    /// flags. The handle the connection starts from is never returned.
     pub(crate) fn find_connectable_handle_by_position(
         &self,
         world_pos: Position,
         from_node_id: &str,
+        from_handle_id: Option<&str>,
         from_handle_type: HandleType,
     ) -> Option<&crate::types::ComputedHandle> {
+        let from = self.preview_source_handle(from_node_id, from_handle_id, from_handle_type);
         let mut best: Option<(&crate::types::ComputedHandle, f64)> = None;
 
         for node in &self.nodes {
-            if node.node.hidden || node.id() == from_node_id || !node.node.connectable {
+            if node.node.hidden || !node.node.connectable {
                 continue;
             }
 
-            for handle in
-                compatible_targets(&node.handle_bounds, from_handle_type, self.connection_mode)
-            {
+            for handle in compatible_targets(
+                &node.handle_bounds,
+                from,
+                from_handle_type,
+                self.connection_mode,
+            ) {
                 let dist = handle.absolute_position.distance_to(&world_pos);
                 if dist <= self.connection_radius && best.as_ref().is_none_or(|(_, d)| dist < *d) {
                     best = Some((handle, dist));

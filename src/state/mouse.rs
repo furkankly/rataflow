@@ -1605,7 +1605,7 @@ mod tests {
     }
 
     #[test]
-    fn test_find_connectable_handle_excludes_self() {
+    fn test_find_connectable_handle_reaches_the_source_node() {
         let nodes = vec![
             Node::new(
                 "a",
@@ -1620,25 +1620,74 @@ mod tests {
                 TextContent::from("b"),
             ),
         ];
-        let state = make_test_state(nodes);
+        let mut state = make_test_state(nodes);
 
-        // Position near node "a"'s target handle, but searching from "a" - should find nothing
+        // Position near node "a"'s target handle, searching from "a" - a self-loop
         let result = state.find_connectable_handle_by_position(
             Position::new(10.0, 15.0),
             "a",
+            None,
+            HandleType::Source,
+        );
+        let handle = result.unwrap();
+        assert_eq!(handle.node_id, "a");
+        assert_eq!(handle.handle_type, HandleType::Target);
+
+        // Position on the source handle the search starts from - never its own target,
+        // which only loose mode could otherwise allow
+        state.connection_mode = ConnectionMode::Loose;
+        let result = state.find_connectable_handle_by_position(
+            Position::new(30.0, 15.0),
+            "a",
+            None,
             HandleType::Source,
         );
         assert!(result.is_none());
+        state.connection_mode = ConnectionMode::Strict;
 
         // Position near node "b"'s target handle, searching from "a" - should find it
         let result = state.find_connectable_handle_by_position(
             Position::new(50.0, 15.0),
             "a",
+            None,
             HandleType::Source,
         );
         assert!(result.is_some());
         let handle = result.unwrap();
         assert_eq!(handle.node_id, "b");
+    }
+
+    #[test]
+    fn test_preview_connects_a_node_to_itself() {
+        let node = Node::new(
+            "a",
+            Position::new(10.0, 10.0),
+            (20.0, 10.0),
+            TextContent::from("a"),
+        );
+        let mut state = make_test_state(vec![node]);
+
+        // Strict: the node's own target handle is a valid end for its source
+        assert!(state.start_edge_preview("a", None, HandleType::Source));
+        assert!(state.preview_to_node("a"));
+        assert_eq!(state.edge_preview().unwrap().is_valid, Some(true));
+
+        let conn = state.complete_edge_preview().unwrap();
+        assert_eq!((conn.source.as_str(), conn.target.as_str()), ("a", "a"));
+        assert!(
+            state
+                .add_edge_from_connection(conn, Default::default())
+                .is_some()
+        );
+
+        // Loose: the other handle is offered, the one the preview left is not —
+        // with a single handle of each type, the target is all there is to cycle to
+        state.connection_mode = ConnectionMode::Loose;
+        assert!(state.start_edge_preview("a", None, HandleType::Source));
+        assert!(state.preview_to_node("a"));
+        let ep = state.edge_preview().unwrap();
+        assert_eq!(ep.to_world, Some(Position::new(10.0, 15.0)));
+        assert!(!state.cycle_to_handle(true));
     }
 
     #[test]
@@ -1664,6 +1713,7 @@ mod tests {
         let result = state.find_connectable_handle_by_position(
             Position::new(70.0, 15.0),
             "a",
+            None,
             HandleType::Source,
         );
         assert!(result.is_none());
@@ -1791,6 +1841,7 @@ mod tests {
         let result = state.find_connectable_handle_by_position(
             Position::new(70.0, 15.0),
             "a",
+            None,
             HandleType::Source,
         );
         assert!(result.is_some());
