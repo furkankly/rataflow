@@ -16,6 +16,7 @@
 //! # Edge Path Functions
 //!
 //! - [`compute_step_path`] - Orthogonal path between two points
+//! - [`compute_step_loop_path`] - Orthogonal path between two opposite sides of one node
 //! - [`compute_straight_path`] - Straight path between two points
 //!
 //! # Styles
@@ -40,7 +41,7 @@ pub use builtins::{
     TextContent,
 };
 pub use controls::{Controls, ControlsOrientation, ControlsPosition, ControlsStyle};
-pub use edge_path::{Path, compute_step_path, compute_straight_path};
+pub use edge_path::{Path, compute_step_loop_path, compute_step_path, compute_straight_path};
 pub use edge_preview::EdgePreviewStyle;
 pub(crate) use edge_render::ANIMATION_PATTERN_LENGTH;
 pub use edge_render::{EdgeStroke, EdgeStyle};

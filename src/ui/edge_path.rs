@@ -23,7 +23,7 @@
 //! 2. **Path Rendering** - Transforms to terminal, applies offsets, draws to buffer
 //! 3. **Builtins** - Compose layers 1 + 2 (e.g., [`StepEdge`](super::StepEdge))
 
-use crate::types::{HandlePosition, Position};
+use crate::types::{HandlePosition, Position, Rect};
 
 /// A path represented as a sequence of points connected by line segments.
 ///
@@ -526,6 +526,105 @@ pub fn compute_step_path(
     Path::new(points, source_position, target_position).with_label_position(label_position)
 }
 
+/// Computes an orthogonal (step) path between two opposite sides of one node.
+///
+/// The one self-loop [`compute_step_path`] cannot draw. Its Z-shape crosses
+/// between the two handles, and between two opposite sides of one node is the
+/// node itself. This is the shape for that case:
+///
+/// - **Opposite handles on one node** (e.g., Right→Left): C-shaped routing around
+///   the node
+///
+/// The C runs along whichever side of the node is nearer the handles — above or
+/// below for Left/Right handles, left or right for Top/Bottom — and above or to
+/// the right when they sit in the middle.
+///
+/// # Stem Length
+///
+/// The `stem_length` controls the distance the edge travels in the handle's
+/// direction before it turns, and the distance the C keeps from the side of the
+/// node it runs along. Stems are never clamped: the two point away from each
+/// other and cannot cross.
+///
+/// Example with `stem_length = 3.0` and Right→Left handles:
+/// - The edge travels 3 world units right before turning
+/// - It passes 3 world units above (or below) the node
+///
+/// All coordinates are in **world units** (scale with zoom).
+///
+/// # Arguments
+///
+/// * `from` - Start position in world coordinates
+/// * `to` - End position in world coordinates
+/// * `source_position` - The handle position at the source (determines exit direction)
+/// * `target_position` - The handle position at the target, opposite `source_position`
+/// * `bounds` - Bounds of the node both handles sit on
+/// * `stem_length` - Travel distance from each handle before turning, and from the node while passing it
+///
+/// # Returns
+///
+/// A [`Path`] containing the computed waypoints in world coordinates.
+///
+/// # Path Structure with Stem Length
+///
+/// The path always has the same six points:
+/// ```text
+/// [source] → [source + stem_length] → [corner] → [corner] → [target - stem_length] → [target]
+/// ```
+pub fn compute_step_loop_path(
+    from: Position,
+    to: Position,
+    source_position: HandlePosition,
+    target_position: HandlePosition,
+    bounds: Rect,
+    stem_length: f64,
+) -> Path {
+    let source_dir = direction_for_position(source_position);
+    let target_dir = direction_for_position(target_position);
+    let source_gapped = Position::new(
+        from.x + source_dir.x * stem_length,
+        from.y + source_dir.y * stem_length,
+    );
+    let target_gapped = Position::new(
+        to.x + target_dir.x * stem_length,
+        to.y + target_dir.y * stem_length,
+    );
+
+    let (first, second) = if source_position.is_vertical() {
+        // Top/Bottom handles: the C runs down the left or the right side
+        let mid = (from.x + to.x) / 2.0;
+        let x = if bounds.right() - mid <= mid - bounds.x() {
+            bounds.right() + stem_length
+        } else {
+            bounds.x() - stem_length
+        };
+        (
+            Position::new(x, source_gapped.y),
+            Position::new(x, target_gapped.y),
+        )
+    } else {
+        // Left/Right handles: the C runs along the top or the bottom side
+        let mid = (from.y + to.y) / 2.0;
+        let y = if mid - bounds.y() <= bounds.bottom() - mid {
+            bounds.y() - stem_length
+        } else {
+            bounds.bottom() + stem_length
+        };
+        (
+            Position::new(source_gapped.x, y),
+            Position::new(target_gapped.x, y),
+        )
+    };
+
+    // Label on the side the C runs along
+    let label_position = Path::midpoint(first, second);
+
+    let mut points = vec![from, source_gapped, first, second, target_gapped, to];
+    points.dedup();
+
+    Path::new(points, source_position, target_position).with_label_position(label_position)
+}
+
 /// Computes a straight path between two points.
 ///
 /// # Arguments
@@ -993,6 +1092,94 @@ mod tests {
             path.points[1].y > 10.0,
             "Source stem should extend downward: {:?}",
             path.points
+        );
+    }
+
+    #[test]
+    fn test_self_loop_adjacent_sides_stays_outside_the_node() {
+        // A 12x3 node at the origin, looping from its right side to its top.
+        // The router sees only the two handles, yet the one corner it places
+        // is past both sides, so no segment crosses the node.
+        let path = compute_step_path(
+            pos(12.0, 1.0),
+            pos(6.0, 0.0),
+            HandlePosition::Right,
+            HandlePosition::Top,
+            2.0,
+        );
+
+        assert_eq!(
+            path.points,
+            vec![
+                pos(12.0, 1.0),
+                pos(14.0, 1.0),
+                pos(14.0, -2.0),
+                pos(6.0, -2.0),
+                pos(6.0, 0.0),
+            ]
+        );
+    }
+
+    #[test]
+    fn test_self_loop_opposite_sides_goes_around_the_nearer_side() {
+        // A 12x5 node at the origin, looping from its right side to its left.
+        let bounds = Rect::from_coords(0.0, 0.0, 12.0, 5.0);
+        let around = |y: f64| {
+            compute_step_loop_path(
+                pos(12.0, y),
+                pos(0.0, y),
+                HandlePosition::Right,
+                HandlePosition::Left,
+                bounds,
+                2.0,
+            )
+        };
+
+        // Handles in the upper half: over the top, a stem's length clear of it.
+        assert_eq!(
+            around(1.0).points,
+            vec![
+                pos(12.0, 1.0),
+                pos(14.0, 1.0),
+                pos(14.0, -2.0),
+                pos(-2.0, -2.0),
+                pos(-2.0, 1.0),
+                pos(0.0, 1.0),
+            ]
+        );
+        // Handles in the lower half: under the bottom.
+        assert_eq!(around(4.0).points[2], pos(14.0, 7.0));
+        // No segment of either crosses the node.
+        for path in [around(1.0), around(4.0)] {
+            for pair in path.points[1..path.points.len() - 1].windows(2) {
+                let inside = |p: &Position| p.x > 0.0 && p.x < 12.0 && p.y > 0.0 && p.y < 5.0;
+                assert!(!inside(&Path::midpoint(pair[0], pair[1])), "{pair:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn test_self_loop_opposite_sides_vertical_handles() {
+        // Bottom→Top in the middle of a 12x3 node: the tie goes to the right.
+        let path = compute_step_loop_path(
+            pos(6.0, 3.0),
+            pos(6.0, 0.0),
+            HandlePosition::Bottom,
+            HandlePosition::Top,
+            Rect::from_coords(0.0, 0.0, 12.0, 3.0),
+            1.0,
+        );
+
+        assert_eq!(
+            path.points,
+            vec![
+                pos(6.0, 3.0),
+                pos(6.0, 4.0),
+                pos(13.0, 4.0),
+                pos(13.0, -1.0),
+                pos(6.0, -1.0),
+                pos(6.0, 0.0),
+            ]
         );
     }
 }

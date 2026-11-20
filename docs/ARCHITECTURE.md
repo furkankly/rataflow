@@ -319,6 +319,7 @@ The cost is O(n) per frame, negligible at TUI scale.
 ┌──────────────────────────────────────────────────────────┐
 │  Layer 1: Path Computation (pure geometry)               │
 │  compute_step_path(), compute_straight_path()            │
+│  compute_step_loop_path()                                │
 │  Path::hit_test()                                        │
 └──────────────────────────────────────────────────────────┘
                               ↓

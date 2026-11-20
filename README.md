@@ -63,7 +63,7 @@ rataflow = "0.1"
 **Rendering**
 - Fully custom node and edge rendering
 - Built-in node and edge types: `TextContent`, `StepEdge`, `StraightEdge`, `FloatingEdge`
-- Edge routing across all handle positions, plus animated edges and braille strokes for smooth diagonals
+- Edge routing across all handle positions, self-loops included, plus animated edges and braille strokes for smooth diagonals
 - Layering that keeps children above their parents at any nesting depth, and raises the selection
 - Crossing edges merge into junction glyphs instead of overwriting each other
 - Non-opaque nodes (`opaque`) that let edges and nodes behind them show through

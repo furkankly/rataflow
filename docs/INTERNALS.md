@@ -25,6 +25,16 @@ Fixed stem lengths cause visual artifacts when nodes are close. Stems are automa
 
 This is O(1) with no allocations.
 
+### Self-Loops
+
+An edge may start and end on the same node. Each builtin recognizes one by its two ends sitting on the same bounds, and routes it by its own rule:
+
+- **`StepEdge`**: as any other edge, except between opposite sides (e.g., Right→Left), where the Z-shape would cross the node. That case takes a C-shape around it from `compute_step_loop_path`
+- **`StraightEdge`**: as a `StepEdge` with the default stem length — a straight line cannot leave a node and come back to it
+- **`FloatingEdge`**: from the middle of the right side to the middle of the top, stepped whichever the route — no side of a node faces itself
+
+The C-shape is picked from the handle sides like every other step shape. The node's bounds supply one number, how far out it must go to pass the node; it goes around whichever side is nearer the handles, a `stem_length` away. With no stem there is no distance to keep, and the edge routes as any other.
+
 ### Edge Attachment
 
 Where an edge attaches is a property of the **edge type**, not a mode on the graph. `EdgeContent::compute_path` receives an `EdgePathContext`: the endpoints the flow resolved from the edge's handles, plus the two node rectangles those handles sit on. Most edges use the endpoints. `FloatingEdge` ignores them and derives its own from the rectangles, so it re-attaches as the nodes move.

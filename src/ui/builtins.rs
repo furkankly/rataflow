@@ -15,7 +15,7 @@ use crate::content::{
 use crate::theme::Theme;
 use crate::types::{HandlePosition, Node, Position};
 
-use super::edge_path::{Path, compute_step_path, compute_straight_path};
+use super::edge_path::{Path, compute_step_loop_path, compute_step_path, compute_straight_path};
 use super::edge_render::EdgeStyle;
 
 /// Where a [`TextContent`]'s text sits inside its frame.
@@ -398,6 +398,12 @@ impl Node<TextContent> {
 ///
 /// Since stem_length is in world units, it scales proportionally with zoom.
 ///
+/// # Self-Loops
+///
+/// An edge may start and end on the same node. It routes as any other edge,
+/// except between opposite sides (e.g., Right→Left), where it goes around the
+/// node instead of across it — see [`compute_step_loop_path`].
+///
 /// # Example
 ///
 /// ```
@@ -438,12 +444,15 @@ pub struct StepEdge {
     pub stem_length: f64,
 }
 
+/// Stem length a stepped route starts with.
+const DEFAULT_STEM_LENGTH: f64 = 1.0;
+
 impl Default for StepEdge {
     fn default() -> Self {
         Self {
             style: None,
             selected_style: None,
-            stem_length: 1.0,
+            stem_length: DEFAULT_STEM_LENGTH,
         }
     }
 }
@@ -475,15 +484,44 @@ impl StepEdge {
     }
 }
 
-impl EdgeContent for StepEdge {
-    fn compute_path(&self, ctx: &EdgePathContext) -> Path {
+/// Whether both ends of the edge sit on one node.
+fn is_self_loop(ctx: &EdgePathContext) -> bool {
+    ctx.target_bounds == Some(ctx.source_bounds)
+}
+
+/// The stepped route between the two resolved endpoints.
+///
+/// Between opposite sides of one node the Z-shape would cross the node, so that
+/// one case takes the C-shape. Without a stem there is no distance to keep from
+/// the node, and the edge routes as any other.
+fn step_route(ctx: &EdgePathContext, stem_length: f64) -> Path {
+    let loops_across = is_self_loop(ctx)
+        && ctx.source_position == ctx.target_position.opposite()
+        && stem_length > 0.0;
+
+    if loops_across {
+        compute_step_loop_path(
+            ctx.from,
+            ctx.to,
+            ctx.source_position,
+            ctx.target_position,
+            ctx.source_bounds,
+            stem_length,
+        )
+    } else {
         compute_step_path(
             ctx.from,
             ctx.to,
             ctx.source_position,
             ctx.target_position,
-            self.stem_length,
+            stem_length,
         )
+    }
+}
+
+impl EdgeContent for StepEdge {
+    fn compute_path(&self, ctx: &EdgePathContext) -> Path {
+        step_route(ctx, self.stem_length)
     }
 
     fn render(&self, ctx: &EdgeRenderContext, buf: &mut Buffer) {
@@ -515,6 +553,12 @@ impl EdgeContent for StepEdge {
 /// rather than a centered `─`/`│`, and braille does not merge with the box-drawing
 /// characters a crossing [`StepEdge`] uses. Set `style` to
 /// [`EdgeStyle::default()`](EdgeStyle::default) for the character rendering.
+///
+/// # Self-Loops
+///
+/// An edge may start and end on the same node. A straight line cannot leave a
+/// node and come back to it, so it routes as a [`StepEdge`] with the default
+/// stem length.
 ///
 /// # Example
 ///
@@ -555,6 +599,10 @@ impl StraightEdge {
 
 impl EdgeContent for StraightEdge {
     fn compute_path(&self, ctx: &EdgePathContext) -> Path {
+        // A straight line cannot leave a node and come back to it.
+        if is_self_loop(ctx) {
+            return step_route(ctx, DEFAULT_STEM_LENGTH);
+        }
         compute_straight_path(ctx.from, ctx.to, ctx.source_position, ctx.target_position)
     }
 
@@ -570,6 +618,47 @@ impl EdgeContent for StraightEdge {
         let label = ctx.label.map(Text::raw);
         ctx.render_path(style, label.as_ref(), buf);
     }
+}
+
+/// How a [`FloatingEdge`] routes between the two sides it picked.
+///
+/// The stem length belongs to [`Step`](FloatingRoute::Step) rather than to the edge,
+/// so a straight route carries no setting it would ignore.
+#[derive(Debug, Clone, Copy, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+pub enum FloatingRoute {
+    /// Orthogonal, leaving each side by `stem_length` before turning.
+    Step {
+        /// Length of the straight stem leaving each side.
+        stem_length: f64,
+    },
+    /// A direct line between the two sides.
+    Straight,
+}
+
+impl Default for FloatingRoute {
+    fn default() -> Self {
+        // Matches `StepEdge`, so the two agree on shape where they overlap.
+        Self::Step {
+            stem_length: DEFAULT_STEM_LENGTH,
+        }
+    }
+}
+
+/// Where on the chosen side a [`FloatingEdge`] lands.
+///
+/// The side comes from [`HandlePosition::facing`] either way; this decides the
+/// point on it. Left unset, it follows the route, because the two routes have
+/// different resolution to spend — see [`FloatingEdge::with_attachment`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+pub enum FloatingAttachment {
+    /// The middle of the side. The endpoint holds still until the facing side
+    /// changes, then jumps to the next midpoint.
+    Midpoint,
+    /// The point where the line between the two node centers crosses the outline.
+    /// The endpoint slides along the side as the node moves.
+    Perimeter,
 }
 
 /// Built-in edge type that attaches to whichever sides the two nodes currently face.
@@ -591,6 +680,12 @@ impl EdgeContent for StraightEdge {
 /// rectangles the flow hands to [`EdgeContent::compute_path`], which is also why
 /// rendering and hit testing cannot disagree: both go through that one call.
 ///
+/// # Self-Loops
+///
+/// An edge may start and end on the same node. No side of a node faces itself, so
+/// it leaves from the middle of the right side and arrives at the middle of the
+/// top, stepped whichever the route.
+///
 /// # Example
 ///
 /// ```no_run
@@ -601,45 +696,6 @@ impl EdgeContent for StraightEdge {
 /// // Straight rather than stepped, and it still re-attaches as the nodes move.
 /// let edge = Edge::new("e2", "a", "b").with_content(FloatingEdge::straight());
 /// ```
-/// How a [`FloatingEdge`] routes between the two sides it picked.
-///
-/// The stem length belongs to [`Step`](FloatingRoute::Step) rather than to the edge,
-/// so a straight route carries no setting it would ignore.
-#[derive(Debug, Clone, Copy, PartialEq)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
-pub enum FloatingRoute {
-    /// Orthogonal, leaving each side by `stem_length` before turning.
-    Step {
-        /// Length of the straight stem leaving each side.
-        stem_length: f64,
-    },
-    /// A direct line between the two sides.
-    Straight,
-}
-
-impl Default for FloatingRoute {
-    fn default() -> Self {
-        // Matches `StepEdge`, so the two agree on shape where they overlap.
-        Self::Step { stem_length: 1.0 }
-    }
-}
-
-/// Where on the chosen side a [`FloatingEdge`] lands.
-///
-/// The side comes from [`HandlePosition::facing`] either way; this decides the
-/// point on it. Left unset, it follows the route, because the two routes have
-/// different resolution to spend — see [`FloatingEdge::with_attachment`].
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
-pub enum FloatingAttachment {
-    /// The middle of the side. The endpoint holds still until the facing side
-    /// changes, then jumps to the next midpoint.
-    Midpoint,
-    /// The point where the line between the two node centers crosses the outline.
-    /// The endpoint slides along the side as the node moves.
-    Perimeter,
-}
-
 #[derive(Debug, Clone, Default)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct FloatingEdge {
@@ -797,6 +853,23 @@ impl EdgeContent for FloatingEdge {
             return self.route_between(from, ctx.to, source_side, source_side.opposite());
         };
 
+        // One node: no side of it faces itself, and a line between two points on
+        // it never leaves it. The loop takes fixed sides and a stepped route.
+        if target_bounds == ctx.source_bounds {
+            let (source_side, target_side) = (HandlePosition::Right, HandlePosition::Top);
+            let stem_length = match self.route {
+                FloatingRoute::Step { stem_length } => stem_length,
+                FloatingRoute::Straight => DEFAULT_STEM_LENGTH,
+            };
+            return compute_step_path(
+                Self::side_midpoint(&target_bounds, source_side),
+                Self::side_midpoint(&target_bounds, target_side),
+                source_side,
+                target_side,
+                stem_length,
+            );
+        }
+
         // The sides still classify the endpoints even when the attachment is solved
         // rather than snapped: they are what orients the markers.
         let source_side = HandlePosition::facing(&ctx.source_bounds, target_bounds.center());
@@ -856,6 +929,102 @@ mod tests {
 
     fn rect(x: f64, y: f64, w: f64, h: f64) -> Rect {
         Rect::from_coords(x, y, w, h)
+    }
+
+    /// A Right→`target_position` edge leaving a 12x5 node at the origin, ending
+    /// on `target` — the same node, another one, or the cursor.
+    fn from_right_side(
+        to: Position,
+        target_position: HandlePosition,
+        target: Option<Rect>,
+    ) -> EdgePathContext {
+        EdgePathContext {
+            from: Position::new(12.0, 2.0),
+            to,
+            source_position: HandlePosition::Right,
+            target_position,
+            source_bounds: rect(0.0, 0.0, 12.0, 5.0),
+            target_bounds: target,
+        }
+    }
+
+    #[test]
+    fn step_edge_goes_around_only_a_self_loop_across_its_node() {
+        let node = rect(0.0, 0.0, 12.0, 5.0);
+        let left = Position::new(0.0, 2.0);
+        let edge = StepEdge::default();
+        // Whether a path leaves the row its two handles share, which the route
+        // across the node never does.
+        let goes_around = |edge: &StepEdge, ctx: &EdgePathContext| {
+            edge.compute_path(ctx).points.iter().any(|p| p.y != 2.0)
+        };
+
+        // Opposite sides of one node: around it.
+        let across = from_right_side(left, HandlePosition::Left, Some(node));
+        assert!(goes_around(&edge, &across));
+
+        // The same two sides on two nodes, or with no target yet: straight across.
+        let other = from_right_side(
+            left,
+            HandlePosition::Left,
+            Some(rect(-20.0, 0.0, 12.0, 5.0)),
+        );
+        assert!(!goes_around(&edge, &other));
+        let cursor = from_right_side(left, HandlePosition::Left, None);
+        assert!(!goes_around(&edge, &cursor));
+
+        // Without a stem there is no distance to keep from the node.
+        assert!(!goes_around(
+            &StepEdge::default().with_stem_length(0.0),
+            &across
+        ));
+
+        // Adjacent sides of one node take the ordinary route, which is the same
+        // path whichever node the target handle is on.
+        let top = Position::new(6.0, 0.0);
+        assert_eq!(
+            edge.compute_path(&from_right_side(top, HandlePosition::Top, Some(node))),
+            edge.compute_path(&from_right_side(top, HandlePosition::Top, None)),
+        );
+    }
+
+    #[test]
+    fn straight_edge_steps_only_around_its_own_node() {
+        let node = rect(0.0, 0.0, 12.0, 5.0);
+        let left = Position::new(0.0, 2.0);
+
+        let across = from_right_side(left, HandlePosition::Left, Some(node));
+        assert_eq!(
+            StraightEdge::default().compute_path(&across),
+            StepEdge::default().compute_path(&across),
+        );
+
+        let other = from_right_side(
+            left,
+            HandlePosition::Left,
+            Some(rect(-20.0, 0.0, 12.0, 5.0)),
+        );
+        assert_eq!(StraightEdge::default().compute_path(&other).points.len(), 2);
+    }
+
+    #[test]
+    fn floating_edge_loops_from_the_right_side_to_the_top() {
+        let node = rect(0.0, 0.0, 12.0, 4.0);
+        let expected = vec![
+            Position::new(12.0, 2.0),
+            Position::new(13.0, 2.0),
+            Position::new(13.0, -1.0),
+            Position::new(6.0, -1.0),
+            Position::new(6.0, 0.0),
+        ];
+
+        // Both routes: a straight one has no loop of its own to draw.
+        for edge in [FloatingEdge::stepped(), FloatingEdge::straight()] {
+            let path = edge.compute_path(&ctx(node, Some(node)));
+            assert_eq!(path.points, expected);
+            assert_eq!(path.source_position, HandlePosition::Right);
+            assert_eq!(path.target_position, HandlePosition::Top);
+        }
     }
 
     /// A context whose resolved endpoints deliberately disagree with the geometry,

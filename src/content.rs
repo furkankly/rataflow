@@ -363,25 +363,18 @@ pub trait NodeContent: Debug + Sized {
 ///
 /// ```
 /// use ratatui::buffer::Buffer;
-/// use rataflow::{EdgeContent, EdgePathContext, EdgeRenderContext, EdgeStyle, Path};
-/// use rataflow::compute_step_path;
+/// use rataflow::{EdgeContent, EdgePathContext, EdgeRenderContext, EdgeStyle, Path, StepEdge};
 ///
 /// #[derive(Debug, Default, Clone)]
 /// struct MyEdge {
 ///     style: EdgeStyle,
 ///     selected_style: EdgeStyle,
-///     stem_length: f64,
+///     route: StepEdge,
 /// }
 ///
 /// impl EdgeContent for MyEdge {
 ///     fn compute_path(&self, ctx: &EdgePathContext) -> Path {
-///         compute_step_path(
-///             ctx.from,
-///             ctx.to,
-///             ctx.source_position,
-///             ctx.target_position,
-///             self.stem_length,
-///         )
+///         self.route.compute_path(ctx)
 ///     }
 ///
 ///     fn render(&self, ctx: &EdgeRenderContext, buf: &mut Buffer) {
@@ -390,6 +383,13 @@ pub trait NodeContent: Debug + Sized {
 ///     }
 /// }
 /// ```
+///
+/// An edge that only draws differently borrows its path from a builtin, as above.
+/// An edge that routes its own way builds one from the path functions —
+/// [`compute_step_path`](crate::compute_step_path),
+/// [`compute_step_loop_path`](crate::compute_step_loop_path),
+/// [`compute_straight_path`](crate::compute_straight_path) — each of which is a
+/// single shape; choosing between them is what a builtin's `compute_path` does.
 pub trait EdgeContent: Debug + Default {
     /// Compute the path for this edge in world coordinates.
     ///
