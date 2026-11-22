@@ -60,9 +60,15 @@ impl<N: NodeContent, E: EdgeContent> Flow<N, E> {
             .zoom_around(factor, canvas_pos, self.min_zoom, self.max_zoom);
     }
 
-    /// Resets the zoom to 1.0 (no zoom).
+    /// Resets the zoom to 1.0 (no zoom), to the cell.
+    ///
+    /// Zooms around the center of the canvas, then rounds the pan up to a whole
+    /// cell, as [`Viewport::center_on`](crate::Viewport::center_on) does: at
+    /// zoom 1.0 a fractional pan puts a side handle over its node's corner, and
+    /// there is no cursor here for the view to hold still under.
     pub fn reset_zoom(&mut self) {
         self.zoom_to(1.0);
+        self.viewport.snap_to_cell();
     }
 
     /// Centers the viewport on the selected node(s).
@@ -520,6 +526,29 @@ mod tests {
         assert!(on_canvas(&flow, extra));
         let b = flow.internal_node("b").unwrap().bounds();
         assert!(on_canvas(&flow, b), "the nodes stay in view too");
+    }
+
+    /// A fitted zoom is a fraction, and zooming from it to 1.0 around the
+    /// canvas centre leaves a fraction of a cell in the pan.
+    #[test]
+    fn resetting_the_zoom_lands_on_a_whole_cell() {
+        let mut flow = make_flow();
+        flow.fit_view_with_options(FitViewOptions::default().with_min_zoom(0.1));
+        assert!(flow.viewport.zoom.fract() != 0.0, "the fit is a fraction");
+
+        let mut unsnapped = flow.viewport;
+        let centre = Position::new(40.0, 12.0);
+        unsnapped.zoom_around(1.0 / unsnapped.zoom, centre, 0.1, 4.0);
+        assert!(unsnapped.x.fract() != 0.0 || unsnapped.y.fract() != 0.0);
+
+        flow.reset_zoom();
+        let vp = flow.viewport;
+        assert_eq!((vp.zoom, vp.x.fract(), vp.y.fract()), (1.0, 0.0, 0.0));
+        assert!(
+            (0.0..1.0).contains(&(vp.x - unsnapped.x))
+                && (0.0..1.0).contains(&(vp.y - unsnapped.y)),
+            "moved by under a cell"
+        );
     }
 
     #[test]
