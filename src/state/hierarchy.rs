@@ -37,12 +37,11 @@ impl<N: NodeContent, E: EdgeContent> Flow<N, E> {
         let Some(&idx) = self.node_lookup.get(node_id) else {
             return;
         };
-        self.place_subtree(idx);
+        let (mut held, mut children) = self.place_subtree(idx);
         // The node grown to hold what it holds: resized smaller, it may no
         // longer; then each parent up the chain grown to hold it, for as long
         // as the child doing the stretching asks to.
         let mut grown = Vec::new();
-        let mut held = self.children_of(idx);
         if self.grow_to_hold(idx, &held) {
             grown.push(idx);
         }
@@ -74,12 +73,16 @@ impl<N: NodeContent, E: EdgeContent> Flow<N, E> {
                     self.nodes[at].node.width,
                     self.nodes[at].node.height,
                 );
-                let children = if at == top {
+                let held = if at == top {
                     std::mem::take(&mut held)
                 } else {
-                    self.children_of(at)
+                    children
+                        .get_or_insert_with(|| self.build_hierarchy_maps().0)
+                        .get(&at)
+                        .cloned()
+                        .unwrap_or_default()
                 };
-                for child in children {
+                for child in held {
                     let was = self.nodes[child].position_absolute;
                     self.place_in_parent(child, pos, w, h);
                     if grown.contains(&child) || self.nodes[child].position_absolute != was {
@@ -92,20 +95,34 @@ impl<N: NodeContent, E: EdgeContent> Flow<N, E> {
 
     /// Places a node from its parent's place and size, and what it holds, at
     /// any depth, after it.
-    fn place_subtree(&mut self, idx: usize) {
+    ///
+    /// Returns what the node holds, and every node's children by parent if it
+    /// held any and the walk needed them.
+    fn place_subtree(&mut self, idx: usize) -> (Vec<usize>, Option<HashMap<usize, Vec<usize>>>) {
         self.place(idx);
+        let held = self.children_of(idx);
+        if held.is_empty() {
+            return (held, None);
+        }
+        // Every node's children in one pass over the flow: asked for node by
+        // node, each one placed would cost a pass of its own.
+        let (children, _) = self.build_hierarchy_maps();
         let mut to_place = vec![idx];
         while let Some(at) = to_place.pop() {
+            let Some(held) = children.get(&at) else {
+                continue;
+            };
             let (pos, w, h) = (
                 self.nodes[at].position_absolute,
                 self.nodes[at].node.width,
                 self.nodes[at].node.height,
             );
-            for child in self.children_of(at) {
+            for &child in held {
                 self.place_in_parent(child, pos, w, h);
                 to_place.push(child);
             }
         }
+        (held, Some(children))
     }
 
     /// Places one node from its parent's place and size, or as a root.
