@@ -29,6 +29,15 @@ body = """
               {% if commit.remote.pr_number %} in \
                 [#{{ commit.remote.pr_number }}]({{ self::remote_url() }}/pull/{{ commit.remote.pr_number }})
               {%- endif %}\
+              {#- What a breaking change broke and what to do about it: the
+                  commit's `BREAKING CHANGE:` footer, nested under its entry;
+                  on a plain continuation line Markdown would run the two
+                  sentences together. A `!`
+                  with no footer describes itself with its own subject, which
+                  the entry already is. -#}
+              {% if commit.breaking and commit.breaking_description != commit.message %}
+                {% raw %}  {% endraw %}- {{ commit.breaking_description | upper_first }}\
+              {% endif %}\
     {% endfor %}
 {% endfor %}
 
