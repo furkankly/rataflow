@@ -222,7 +222,6 @@ Two boundaries with parallel conventions:
 **Graph validation** at developer boundaries checks:
 - Duplicate node/edge IDs
 - Invalid references (edge endpoints, parent IDs)
-- Self-referential edges
 - Handle ID constraints (xyflow semantics):
   - Multiple handles of same type require explicit IDs (`AmbiguousHandles`)
   - Handle IDs must be unique within their type (`DuplicateHandleId`)
