@@ -729,26 +729,22 @@ dependencies = [
 
 [[package]]
 name = "dugong"
-version = "0.9.2"
+version = "0.12.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d9074567a0bebc4bc2697aba4d3cfc32e82901a1a087b9f31e87f84d41cd3eb0"
+checksum = "34379bacbf9c802fc17e37bd15fc05321ae6f9aa0fc3f676b05e358532c7c86d"
 dependencies = [
  "dugong-graphlib",
  "rustc-hash",
- "serde",
- "serde_json",
 ]
 
 [[package]]
 name = "dugong-graphlib"
-version = "0.9.2"
+version = "0.12.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a42f4ffa74c110a21c63fbecc2038715d7ffacd8722c418e65c4495e1ae32235"
+checksum = "499d914facd95daf607d321e23c94d3c38aa424ed42657922bee7788bb2b3f50"
 dependencies = [
  "hashbrown 0.17.1",
  "rustc-hash",
- "serde",
- "serde_json",
 ]
 
 [[package]]
@@ -2221,9 +2217,9 @@ dependencies = [
 
 [[package]]
 name = "ratatui-image"
-version = "11.1.0"
+version = "12.0.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "9593d10c61ec2007f429d1fafc4f4a19fecdbae4d06b531a2d505227fb82f5ea"
+checksum = "0be0d5b279af3c6d1b269feeaa9a8faddb36a85944c6881b0b509a103e6953d7"
 dependencies = [
  "base64-simd",
  "flate2",
